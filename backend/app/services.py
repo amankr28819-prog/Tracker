@@ -240,10 +240,11 @@ def _rollover_unfinished_to_backlog(conn: DBConnection, today_str: str) -> None:
         age = max(1, (today_d - origin_d).days)
         conn.execute(
             """
-            INSERT OR IGNORE INTO backlog_items (
+            INSERT INTO backlog_items (
                 origin_task_id, origin_date, subject_key, task_title,
                 original_target_minutes, status, carry_forward_count, notes, created_at
             ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+            ON CONFLICT DO NOTHING
             """,
             (
                 task["id"],
@@ -386,9 +387,10 @@ def ensure_day_initialized(
 
     conn.execute(
         """
-        INSERT OR IGNORE INTO dsa_revision_history (
+        INSERT INTO dsa_revision_history (
             revision_date, topic, question_name, leetcode_number, leetcode_url, difficulty, notes, created_at
         ) VALUES (?, ?, '', '', '', '', '', ?)
+        ON CONFLICT DO NOTHING
         """,
         (today_str, revision_topic, now_iso),
     )
@@ -419,10 +421,11 @@ def ensure_day_initialized(
             initial_topic = revision_topic if is_rev else ""
             conn.execute(
                 """
-                INSERT OR IGNORE INTO dsa_questions (
+                INSERT INTO dsa_questions (
                     task_id, date, is_revision, topic, question_name,
                     leetcode_url, difficulty, time_spent_minutes, notes
                 ) VALUES (?, ?, ?, ?, '', '', '', 0, '')
+                ON CONFLICT DO NOTHING
                 """,
                 (task_id, today_str, is_rev, initial_topic),
             )
@@ -486,10 +489,11 @@ def sync_today_tasks_with_settings(conn: DBConnection) -> None:
                 is_rev = 1 if task_type == "dsa_revision" else 0
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO dsa_questions (
+                    INSERT INTO dsa_questions (
                         task_id, date, is_revision, topic, question_name,
                         leetcode_url, difficulty, time_spent_minutes, notes
                     ) VALUES (?, ?, ?, ?, '', '', '', 0, '')
+                    ON CONFLICT DO NOTHING
                     """,
                     (task_id, today_str, is_rev, rev_topic if is_rev else ""),
                 )
@@ -532,7 +536,29 @@ def _compute_timer_elapsed(timer_row: Any, now_utc: datetime | None = None) -> i
 
 def serialize_timers(conn: DBConnection) -> list[dict[str, Any]]:
     now_utc = utc_now()
-    rows = conn.execute("SELECT * FROM timer_state ORDER BY rowid ASC").fetchall()
+    rows = conn.execute(
+        """
+        SELECT * FROM timer_state
+        ORDER BY
+            CASE WHEN backlog_item_id IS NULL THEN 0 ELSE 1 END ASC,
+            CASE timer_key
+                WHEN 'dsa' THEN 1
+                WHEN 'dsa_q1' THEN 2
+                WHEN 'dsa_q2' THEN 3
+                WHEN 'dsa_q3' THEN 4
+                WHEN 'dsa_q4' THEN 5
+                WHEN 'dsa_revision' THEN 6
+                WHEN 'dl_s1' THEN 7
+                WHEN 'dl_s2' THEN 8
+                WHEN 'advanced_ml' THEN 9
+                WHEN 'sql' THEN 10
+                WHEN 'english' THEN 11
+                ELSE 100
+            END ASC,
+            COALESCE(backlog_item_id, 0) ASC,
+            timer_key ASC
+        """
+    ).fetchall()
     result = []
     for row in rows:
         result.append(
@@ -919,10 +945,11 @@ def _ensure_backlog_timer(conn: DBConnection, timer_key: str) -> Any | None:
     now_iso = utc_now_iso()
     conn.execute(
         """
-        INSERT OR IGNORE INTO timer_state (
+        INSERT INTO timer_state (
             timer_key, subject_key, task_key, backlog_item_id, label, status,
             started_at, accumulated_seconds, active_date, updated_at
         ) VALUES (?, ?, NULL, ?, ?, 'idle', NULL, 0, NULL, ?)
+        ON CONFLICT DO NOTHING
         """,
         (timer_key, item["subject_key"], backlog_id, f"Backlog: {item['task_title']}", now_iso),
     )
@@ -1409,7 +1436,9 @@ def list_journal_entries(
     if search_q and search_q.strip():
         like = f"%{search_q.strip()}%"
         conds.append(
-            "(studied_text LIKE ? OR understood_text LIKE ? OR difficult_text LIKE ? OR revise_text LIKE ? OR improve_text LIKE ? OR general_notes LIKE ?)"
+            "(LOWER(studied_text) LIKE LOWER(?) OR LOWER(understood_text) LIKE LOWER(?) "
+            "OR LOWER(difficult_text) LIKE LOWER(?) OR LOWER(revise_text) LIKE LOWER(?) "
+            "OR LOWER(improve_text) LIKE LOWER(?) OR LOWER(general_notes) LIKE LOWER(?))"
         )
         params.extend([like, like, like, like, like, like])
     if conds:

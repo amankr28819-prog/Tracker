@@ -22,7 +22,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield test_client
 
 
-def test_1_semester_countdown_from_dec3_to_jan8(client: TestClient):
+def test_1_semester_countdown_from_dec3_to_jan8(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from app import services
+
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-03")
     res = client.get("/api/day/today")
     assert res.status_code == 200
     data = res.json()
@@ -468,8 +473,12 @@ def test_journal_heatmap_personal_best_backlog_age_backups_and_exports(
     assert client.get("/api/analytics?period=holiday").status_code == 200
     assert client.get("/api/analytics?period=semester4").status_code == 200
 
-    # Backlog Age verification (Dec 3 -> Dec 6 = 3 days old)
-    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-06")
+    # Backlog Age verification (today -> +3 days = 3 days old)
+    from datetime import date
+
+    orig_today = date.fromisoformat(client.get("/api/day/today").json()["today"])
+    plus_3 = (orig_today + timedelta(days=3)).isoformat()
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: plus_3)
     bl_res = client.get("/api/backlog?status=pending&age=1-3").json()["items"]
     assert len(bl_res) > 0
     assert all(item["age_days"] == 3 and item["age_label"] == "3 days old" for item in bl_res)
@@ -491,6 +500,9 @@ def test_journal_heatmap_personal_best_backlog_age_backups_and_exports(
 
 def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
     from app import database
+    from app.time_utils import local_today_str
+
+    today_str = local_today_str("Asia/Kolkata")
 
     # Simulate an existing pre-migration DB state (SQL=45, settings=360, historical row=360)
     with database.db_session() as conn:
@@ -505,15 +517,17 @@ def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
         )
         conn.execute(
             """
-            UPDATE daily_summaries SET daily_target_minutes = 360 WHERE date = '2026-12-03'
-            """
+            UPDATE daily_summaries SET daily_target_minutes = 360 WHERE date = ?
+            """,
+            (today_str,),
         )
         conn.execute(
             """
             UPDATE daily_tasks
             SET title = 'SQL — Session (45 minutes)', target_minutes = 45, status = 'pending'
-            WHERE date = '2026-12-03' AND task_key = 'sql_s1'
-            """
+            WHERE date = ? AND task_key = 'sql_s1'
+            """,
+            (today_str,),
         )
 
     database.init_db()
@@ -529,10 +543,12 @@ def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
             "SELECT daily_target_minutes FROM daily_summaries WHERE date = '2026-12-01'"
         ).fetchone()[0]
         today_target = conn.execute(
-            "SELECT daily_target_minutes FROM daily_summaries WHERE date = '2026-12-03'"
+            "SELECT daily_target_minutes FROM daily_summaries WHERE date = ?",
+            (today_str,),
         ).fetchone()[0]
         today_sql_task = conn.execute(
-            "SELECT title, target_minutes FROM daily_tasks WHERE date = '2026-12-03' AND task_key = 'sql_s1'"
+            "SELECT title, target_minutes FROM daily_tasks WHERE date = ? AND task_key = 'sql_s1'",
+            (today_str,),
         ).fetchone()
 
     assert sql_target == 90
@@ -697,3 +713,75 @@ def test_postgres_sql_translation_and_real_sqlite_migration_dry_run():
         summary = inspect_sqlite_source(real_db)
         assert summary["table_counts"]["settings"] == 1
         assert summary["table_counts"]["subjects"] == 5
+
+
+def test_no_sqlite_specific_sql_and_postgres_timer_ordering(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    import ast
+    import re
+    from app import services
+
+    app_dir = Path(__file__).resolve().parent.parent / "app"
+    forbidden_patterns = (
+        re.compile(r"\browid\b", re.IGNORECASE),
+        re.compile(r"\bINSERT\s+OR\s+IGNORE\b", re.IGNORECASE),
+        re.compile(r"\bINSERT\s+OR\s+REPLACE\b", re.IGNORECASE),
+        re.compile(r"\bLIMIT\s+-1\b", re.IGNORECASE),
+        re.compile(r"\.lastrowid\b"),
+        re.compile(r"\bGROUP_CONCAT\b", re.IGNORECASE),
+        re.compile(r"\bjulianday\b", re.IGNORECASE),
+    )
+
+    for module_name in ("main.py", "services.py", "metrics.py", "storage.py"):
+        src = (app_dir / module_name).read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=module_name)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("execute", "executescript")
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                sql = node.args[0].value
+                for pat in forbidden_patterns:
+                    assert not pat.search(sql), (
+                        f"SQLite-only pattern {pat.pattern!r} found in {module_name}:{node.lineno}: {sql}"
+                    )
+
+    # Also ensure serialize_timers orders default timers cleanly without rowid,
+    # followed by backlog_* timers
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-03")
+    client.get("/api/day/today")
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-04")
+    client.post("/api/day/ensure")
+    backlog = client.get("/api/backlog?status=pending").json()["items"]
+    bl_id = backlog[0]["id"]
+    assert client.post(f"/api/timers/backlog_{bl_id}/start").status_code == 200
+    timers = client.get("/api/timers").json()["timers"]
+    keys = [t["timer_key"] for t in timers]
+    assert keys[:11] == [
+        "dsa",
+        "dsa_q1",
+        "dsa_q2",
+        "dsa_q3",
+        "dsa_q4",
+        "dsa_revision",
+        "dl_s1",
+        "dl_s2",
+        "advanced_ml",
+        "sql",
+        "english",
+    ]
+    assert f"backlog_{bl_id}" in keys[11:]
+
+    # Case-insensitive journal search (portable LOWER(...) LIKE LOWER(...))
+    client.post(
+        "/api/journal",
+        json={"entry_date": "2026-12-04", "studied_text": "PostgreSQL Compatibility Fix"},
+    )
+    found = client.get("/api/journal?q=postgresql").json()["entries"]
+    assert len(found) == 1
+    assert "PostgreSQL Compatibility Fix" in found[0]["studied_text"]

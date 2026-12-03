@@ -39,7 +39,7 @@ def get_upload_dir() -> Path:
     return get_config().upload_dir
 
 
-def translate_sql_for_postgres(sql: str) -> str:
+def translate_sql_for_postgres(sql: str, has_params: bool = True) -> str:
     """Translate SQLite-style `?` placeholders and `INSERT OR IGNORE` to PostgreSQL."""
     had_or_ignore = bool(_INSERT_OR_IGNORE_RE.match(sql))
     if had_or_ignore:
@@ -60,7 +60,7 @@ def translate_sql_for_postgres(sql: str) -> str:
             in_single = not in_single
         elif not in_single and ch == "?":
             out.append("%s")
-        elif ch == "%":
+        elif ch == "%" and has_params:
             out.append("%%")
         else:
             out.append(ch)
@@ -93,8 +93,9 @@ class DBConnection:
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> Any:
         if self.is_postgres:
-            pg_sql = translate_sql_for_postgres(sql)
-            return self.raw_conn.execute(pg_sql, tuple(params) if params else None)
+            has_params = bool(params)
+            pg_sql = translate_sql_for_postgres(sql, has_params=has_params)
+            return self.raw_conn.execute(pg_sql, tuple(params) if has_params else None)
         return self.raw_conn.execute(sql, params)
 
     def executescript(self, sql: str) -> None:
