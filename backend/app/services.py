@@ -4,10 +4,10 @@ import csv
 import io
 import json
 import random
-import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from .database import DBConnection
 from .metrics import (
     compute_coin_summary,
     compute_consistency_and_streaks,
@@ -15,6 +15,7 @@ from .metrics import (
     compute_personal_bests,
     ensure_daily_auto_backup,
     get_heatmap_payload,
+    sync_coin_transactions,
 )
 from .time_utils import (
     DEFAULT_START_DATE,
@@ -36,13 +37,32 @@ MOTIVATIONAL_MESSAGES = [
 ]
 
 
-def get_settings_row(conn: sqlite3.Connection) -> sqlite3.Row:
+def get_settings_row(conn: DBConnection) -> Any:
     return conn.execute("SELECT * FROM settings WHERE id = 1").fetchone()
 
 
-def get_subjects_map(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
+def get_subjects_map(conn: DBConnection) -> dict[str, Any]:
     rows = conn.execute("SELECT * FROM subjects ORDER BY sort_order ASC").fetchall()
     return {row["key"]: row for row in rows}
+
+
+def _record_coin_audit(
+    conn: DBConnection,
+    tz_name: str,
+    event_date: str,
+    reason: str,
+    reference_type: str = "",
+    reference_id: str | int = "",
+) -> None:
+    committed = get_study_breakdown(conn, include_active_timers=False, tz_name=tz_name)
+    sync_coin_transactions(
+        conn,
+        committed["total_by_date"],
+        event_date,
+        reason,
+        reference_type,
+        str(reference_id),
+    )
 
 
 SUBJECT_DISPLAY_NAMES = {
@@ -56,8 +76,8 @@ SUBJECT_DISPLAY_NAMES = {
 
 
 def is_sql_active_for_date(
-    settings: sqlite3.Row,
-    subjects: dict[str, sqlite3.Row],
+    settings: Any,
+    subjects: dict[str, Any],
     target_date_str: str,
 ) -> bool:
     sql_subj = subjects.get("sql")
@@ -70,8 +90,8 @@ def is_sql_active_for_date(
 
 
 def compute_effective_daily_target(
-    settings: sqlite3.Row,
-    subjects: dict[str, sqlite3.Row],
+    settings: Any,
+    subjects: dict[str, Any],
     target_date_str: str,
 ) -> int:
     if not bool(settings["auto_sync_daily_target"]):
@@ -86,7 +106,7 @@ def compute_effective_daily_target(
     return max(total, 0)
 
 
-def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str) -> None:
+def _flush_timer_rollover(conn: DBConnection, tz_name: str, today_str: str) -> None:
     """Ensure timers from previous days are flushed cleanly to study_sessions at midnight."""
     timers = conn.execute(
         "SELECT * FROM timer_state WHERE status IN ('running', 'paused')"
@@ -201,7 +221,7 @@ def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str
             )
 
 
-def _rollover_unfinished_to_backlog(conn: sqlite3.Connection, today_str: str) -> None:
+def _rollover_unfinished_to_backlog(conn: DBConnection, today_str: str) -> None:
     """Move unfinished tasks from previous dates to backlog_items without duplicates."""
     now_iso = utc_now_iso()
     today_d = date.fromisoformat(today_str)
@@ -249,7 +269,7 @@ def _rollover_unfinished_to_backlog(conn: sqlite3.Connection, today_str: str) ->
         )
 
 
-def _pick_random_topic(conn: sqlite3.Connection, date_str: str, exclude: str | None = None) -> str:
+def _pick_random_topic(conn: DBConnection, date_str: str, exclude: str | None = None) -> str:
     topics = [
         r["name"]
         for r in conn.execute(
@@ -277,8 +297,8 @@ def _pick_random_topic(conn: sqlite3.Connection, date_str: str, exclude: str | N
 
 
 def _build_tasks_spec(
-    settings: sqlite3.Row,
-    subjects: dict[str, sqlite3.Row],
+    settings: Any,
+    subjects: dict[str, Any],
     date_str: str,
 ) -> list[tuple[str, str, str, str, int, int]]:
     """Return list of (task_key, subject_key, title, task_type, target_minutes, sort_order)."""
@@ -334,7 +354,7 @@ def _build_tasks_spec(
 
 
 def ensure_day_initialized(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     target_date_str: str | None = None,
 ) -> str:
     """Initialize today's checklist, rollover timers & backlog from prior days."""
@@ -375,21 +395,24 @@ def ensure_day_initialized(
 
     specs = _build_tasks_spec(settings, subjects, today_str)
     for task_key, subject_key, title, task_type, target_minutes, sort_order in specs:
-        cursor = conn.execute(
+        inserted = conn.execute(
             """
-            INSERT OR IGNORE INTO daily_tasks (
+            INSERT INTO daily_tasks (
                 date, task_key, subject_key, title, task_type, target_minutes, status, notes, sort_order
             ) VALUES (?, ?, ?, ?, ?, ?, 'pending', '', ?)
+            ON CONFLICT DO NOTHING
+            RETURNING id
             """,
             (today_str, task_key, subject_key, title, task_type, target_minutes, sort_order),
-        )
-        task_id = cursor.lastrowid
-        if not task_id:
+        ).fetchone()
+        if inserted:
+            task_id = int(inserted["id"])
+        else:
             row = conn.execute(
                 "SELECT id FROM daily_tasks WHERE date = ? AND task_key = ?",
                 (today_str, task_key),
             ).fetchone()
-            task_id = row["id"] if row else None
+            task_id = int(row["id"]) if row else None
 
         if task_id and task_type in ("dsa_new", "dsa_revision"):
             is_rev = 1 if task_type == "dsa_revision" else 0
@@ -407,7 +430,7 @@ def ensure_day_initialized(
     return today_str
 
 
-def sync_today_tasks_with_settings(conn: sqlite3.Connection) -> None:
+def sync_today_tasks_with_settings(conn: DBConnection) -> None:
     """Safely update only today's pending tasks & target when settings change."""
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
@@ -449,15 +472,16 @@ def sync_today_tasks_with_settings(conn: sqlite3.Connection) -> None:
                 (title, target_minutes, existing_task["id"]),
             )
         else:
-            cur = conn.execute(
+            inserted = conn.execute(
                 """
                 INSERT INTO daily_tasks (
                     date, task_key, subject_key, title, task_type, target_minutes, status, notes, sort_order
                 ) VALUES (?, ?, ?, ?, ?, ?, 'pending', '', ?)
+                RETURNING id
                 """,
                 (today_str, task_key, subject_key, title, task_type, target_minutes, sort_order),
-            )
-            task_id = cur.lastrowid
+            ).fetchone()
+            task_id = int(inserted["id"])
             if task_type in ("dsa_new", "dsa_revision"):
                 is_rev = 1 if task_type == "dsa_revision" else 0
                 conn.execute(
@@ -471,7 +495,7 @@ def sync_today_tasks_with_settings(conn: sqlite3.Connection) -> None:
                 )
 
 
-def regenerate_revision_topic(conn: sqlite3.Connection, date_str: str) -> str:
+def regenerate_revision_topic(conn: DBConnection, date_str: str) -> str:
     summary = conn.execute(
         "SELECT revision_topic FROM daily_summaries WHERE date = ?", (date_str,)
     ).fetchone()
@@ -497,7 +521,7 @@ def regenerate_revision_topic(conn: sqlite3.Connection, date_str: str) -> str:
     return new_topic
 
 
-def _compute_timer_elapsed(timer_row: sqlite3.Row, now_utc: datetime | None = None) -> int:
+def _compute_timer_elapsed(timer_row: Any, now_utc: datetime | None = None) -> int:
     acc = int(timer_row["accumulated_seconds"] or 0)
     if timer_row["status"] == "running" and timer_row["started_at"]:
         now_dt = now_utc or utc_now()
@@ -506,7 +530,7 @@ def _compute_timer_elapsed(timer_row: sqlite3.Row, now_utc: datetime | None = No
     return acc
 
 
-def serialize_timers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def serialize_timers(conn: DBConnection) -> list[dict[str, Any]]:
     now_utc = utc_now()
     rows = conn.execute("SELECT * FROM timer_state ORDER BY rowid ASC").fetchall()
     result = []
@@ -530,7 +554,7 @@ def serialize_timers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def get_study_breakdown(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     start_date_str: str | None = None,
     end_date_str: str | None = None,
     include_active_timers: bool = True,
@@ -632,7 +656,7 @@ def get_study_breakdown(
 
 
 def get_study_seconds_by_date_and_subject(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     start_date_str: str | None = None,
     end_date_str: str | None = None,
     include_active_timers: bool = True,
@@ -649,7 +673,7 @@ def get_study_seconds_by_date_and_subject(
     return breakdown["total_by_date"], breakdown["total_by_date_subj"]
 
 
-def serialize_manual_entry(row: sqlite3.Row) -> dict[str, Any]:
+def serialize_manual_entry(row: Any) -> dict[str, Any]:
     skey = row["subject_key"]
     return {
         "id": int(row["id"]),
@@ -665,7 +689,7 @@ def serialize_manual_entry(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def list_manual_study_entries(
-    conn: sqlite3.Connection, date_str: str | None = None
+    conn: DBConnection, date_str: str | None = None
 ) -> list[dict[str, Any]]:
     if date_str:
         rows = conn.execute(
@@ -680,7 +704,7 @@ def list_manual_study_entries(
 
 
 def add_manual_study_entry(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     subject_key: str,
     duration_minutes: int,
     study_date: str | None = None,
@@ -691,22 +715,28 @@ def add_manual_study_entry(
     tz_name = settings["timezone"] or "Asia/Kolkata"
     effective_date = study_date or local_today_str(tz_name)
     now_iso = utc_now_iso()
-    cur = conn.execute(
+    row = conn.execute(
         """
         INSERT INTO manual_study_entries (
             study_date, subject_key, duration_minutes, description, notes, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        RETURNING *
         """,
         (effective_date, subject_key, int(duration_minutes), description.strip(), notes.strip(), now_iso, now_iso),
-    )
-    row = conn.execute(
-        "SELECT * FROM manual_study_entries WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
+    _record_coin_audit(
+        conn,
+        tz_name,
+        effective_date,
+        f"Added extra study ({int(duration_minutes)}m, {subject_key})",
+        "manual_study",
+        row["id"],
+    )
     return serialize_manual_entry(row)
 
 
 def update_manual_study_entry(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     entry_id: int,
     updates: dict[str, Any],
 ) -> dict[str, Any]:
@@ -732,17 +762,39 @@ def update_manual_study_entry(
     row = conn.execute(
         "SELECT * FROM manual_study_entries WHERE id = ?", (entry_id,)
     ).fetchone()
+    tz_name = get_settings_row(conn)["timezone"] or "Asia/Kolkata"
+    _record_coin_audit(
+        conn,
+        tz_name,
+        row["study_date"],
+        f"Updated extra study entry #{entry_id} ({row['duration_minutes']}m)",
+        "manual_study",
+        entry_id,
+    )
     return serialize_manual_entry(row)
 
 
-def delete_manual_study_entry(conn: sqlite3.Connection, entry_id: int) -> None:
-    res = conn.execute("DELETE FROM manual_study_entries WHERE id = ?", (entry_id,))
-    if res.rowcount == 0:
+def delete_manual_study_entry(conn: DBConnection, entry_id: int) -> None:
+    existing = conn.execute(
+        "SELECT study_date, duration_minutes, subject_key FROM manual_study_entries WHERE id = ?",
+        (entry_id,),
+    ).fetchone()
+    if not existing:
         raise ValueError("Manual study entry not found")
+    conn.execute("DELETE FROM manual_study_entries WHERE id = ?", (entry_id,))
+    tz_name = get_settings_row(conn)["timezone"] or "Asia/Kolkata"
+    _record_coin_audit(
+        conn,
+        tz_name,
+        existing["study_date"],
+        f"Deleted extra study entry #{entry_id} (-{existing['duration_minutes']}m)",
+        "manual_study",
+        entry_id,
+    )
 
 
 def _resolve_linked_task_id(
-    conn: sqlite3.Connection, timer: sqlite3.Row, study_date: str
+    conn: DBConnection, timer: Any, study_date: str
 ) -> int | None:
     if not timer["task_key"]:
         return None
@@ -754,8 +806,8 @@ def _resolve_linked_task_id(
 
 
 def _flush_timer_to_session(
-    conn: sqlite3.Connection,
-    timer: sqlite3.Row,
+    conn: DBConnection,
+    timer: Any,
     tz_name: str,
     now_utc: datetime,
     notes: str = "",
@@ -850,7 +902,7 @@ def _flush_timer_to_session(
     return total_elapsed
 
 
-def _ensure_backlog_timer(conn: sqlite3.Connection, timer_key: str) -> sqlite3.Row | None:
+def _ensure_backlog_timer(conn: DBConnection, timer_key: str) -> Any | None:
     if not timer_key.startswith("backlog_"):
         return None
     try:
@@ -879,7 +931,7 @@ def _ensure_backlog_timer(conn: sqlite3.Connection, timer_key: str) -> sqlite3.R
     ).fetchone()
 
 
-def _sum_task_stopwatch_seconds(conn: sqlite3.Connection, task_id: int) -> int:
+def _sum_task_stopwatch_seconds(conn: DBConnection, task_id: int) -> int:
     row = conn.execute(
         "SELECT COALESCE(SUM(duration_seconds), 0) AS sec FROM study_sessions WHERE task_id = ? AND source = 'stopwatch'",
         (task_id,),
@@ -887,7 +939,7 @@ def _sum_task_stopwatch_seconds(conn: sqlite3.Connection, task_id: int) -> int:
     return int(row["sec"] or 0)
 
 
-def _sum_backlog_stopwatch_seconds(conn: sqlite3.Connection, backlog_id: int) -> int:
+def _sum_backlog_stopwatch_seconds(conn: DBConnection, backlog_id: int) -> int:
     row = conn.execute(
         "SELECT COALESCE(SUM(duration_seconds), 0) AS sec FROM study_sessions WHERE backlog_item_id = ? AND source = 'stopwatch'",
         (backlog_id,),
@@ -896,7 +948,7 @@ def _sum_backlog_stopwatch_seconds(conn: sqlite3.Connection, backlog_id: int) ->
 
 
 def update_daily_task_with_ledger(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     task_id: int,
     status: str | None = None,
     notes: str | None = None,
@@ -995,11 +1047,21 @@ def update_daily_task_with_ledger(
         )
 
     updated = conn.execute("SELECT * FROM daily_tasks WHERE id = ?", (task_id,)).fetchone()
+    if status in ("completed", "pending"):
+        verb = "Completed" if status == "completed" else "Undid completion of"
+        _record_coin_audit(
+            conn,
+            tz_name,
+            updated["date"] if status == "completed" else today_str,
+            f"{verb} task: {updated['title']}",
+            "daily_task",
+            task_id,
+        )
     return dict(updated)
 
 
 def resolve_backlog_item_with_ledger(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     item_id: int,
     action: str,
     notes: str | None = None,
@@ -1109,17 +1171,27 @@ def resolve_backlog_item_with_ledger(
         """,
         (item_id,),
     ).fetchone()
+    if action in ("complete", "skip", "reopen"):
+        _record_coin_audit(
+            conn,
+            tz_name,
+            today_str,
+            f"Backlog {action}: {updated['task_title']}",
+            "backlog_item",
+            item_id,
+        )
     return dict(updated)
 
 
 def handle_timer_action(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     timer_key: str,
     action: str,
     force_switch: bool = False,
     discard_current: bool = False,
     complete_task: bool = False,
 ) -> dict[str, Any]:
+    conn.lock_timer_rows()
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)
@@ -1265,11 +1337,21 @@ def handle_timer_action(
     else:
         raise ValueError(f"Unsupported timer action: {action}")
 
+    if action == "stop" or (action == "reset" and not discard_current):
+        _record_coin_audit(
+            conn,
+            tz_name,
+            today_str,
+            f"Stopwatch {action}: {target['label']}",
+            "timer",
+            timer_key,
+        )
+
     return {"conflict": False, "timers": serialize_timers(conn)}
 
 
 def compute_study_streak(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     today_str: str,
     min_minutes: int,
     by_date_seconds: dict[str, int],
@@ -1296,7 +1378,7 @@ def compute_study_streak(
     return streak
 
 
-def enrich_backlog_item(row: sqlite3.Row, today_str: str) -> dict[str, Any]:
+def enrich_backlog_item(row: Any, today_str: str) -> dict[str, Any]:
     d = dict(row)
     origin_d = date.fromisoformat(d["origin_date"])
     today_d = date.fromisoformat(today_str)
@@ -1314,7 +1396,7 @@ def enrich_backlog_item(row: sqlite3.Row, today_str: str) -> dict[str, Any]:
 
 
 def list_journal_entries(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     search_q: str | None = None,
     date_filter: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -1336,17 +1418,18 @@ def list_journal_entries(
     return [dict(r) for r in conn.execute(query, params).fetchall()]
 
 
-def create_journal_entry(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+def create_journal_entry(conn: DBConnection, data: dict[str, Any]) -> dict[str, Any]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     entry_date = data.get("entry_date") or local_today_str(tz_name)
     now_iso = utc_now_iso()
-    cur = conn.execute(
+    row = conn.execute(
         """
         INSERT INTO study_journal_entries (
             entry_date, studied_text, understood_text, difficult_text,
             revise_text, improve_text, general_notes, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING *
         """,
         (
             entry_date,
@@ -1359,13 +1442,11 @@ def create_journal_entry(conn: sqlite3.Connection, data: dict[str, Any]) -> dict
             now_iso,
             now_iso,
         ),
-    )
-    return dict(
-        conn.execute("SELECT * FROM study_journal_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
-    )
+    ).fetchone()
+    return dict(row)
 
 
-def update_journal_entry(conn: sqlite3.Connection, entry_id: int, updates: dict[str, Any]) -> dict[str, Any]:
+def update_journal_entry(conn: DBConnection, entry_id: int, updates: dict[str, Any]) -> dict[str, Any]:
     existing = conn.execute(
         "SELECT * FROM study_journal_entries WHERE id = ?", (entry_id,)
     ).fetchone()
@@ -1396,20 +1477,20 @@ def update_journal_entry(conn: sqlite3.Connection, entry_id: int, updates: dict[
     )
 
 
-def delete_journal_entry(conn: sqlite3.Connection, entry_id: int) -> None:
+def delete_journal_entry(conn: DBConnection, entry_id: int) -> None:
     res = conn.execute("DELETE FROM study_journal_entries WHERE id = ?", (entry_id,))
     if res.rowcount == 0:
         raise ValueError("Journal entry not found")
 
 
-def list_dsa_revision_history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def list_dsa_revision_history(conn: DBConnection) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM dsa_revision_history ORDER BY revision_date DESC"
     ).fetchall()
     return [dict(r) for r in rows]
 
 
-def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> dict[str, Any]:
+def get_day_payload(conn: DBConnection, date_str: str | None = None) -> dict[str, Any]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)
@@ -1477,8 +1558,8 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     pending_count = sum(1 for t in tasks if t["status"] == "pending")
 
     backlog_pending_count = conn.execute(
-        "SELECT COUNT(*) FROM backlog_items WHERE status = 'pending'"
-    ).fetchone()[0]
+        "SELECT COUNT(*) AS cnt FROM backlog_items WHERE status = 'pending'"
+    ).fetchone()["cnt"]
 
     backlog_created_from_day = [
         enrich_backlog_item(r, today_str)
@@ -1511,8 +1592,8 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         )
 
     sql_completed_days = conn.execute(
-        "SELECT COUNT(DISTINCT date) FROM daily_tasks WHERE task_key = 'sql_s1' AND status = 'completed'"
-    ).fetchone()[0]
+        "SELECT COUNT(DISTINCT date) AS cnt FROM daily_tasks WHERE task_key = 'sql_s1' AND status = 'completed'"
+    ).fetchone()["cnt"]
     start_d = date.fromisoformat(start_str)
     holiday_day_num = max(1, (date.fromisoformat(target_date) - start_d).days + 1)
     sem_date_str = settings["semester_start_date"] or "2027-01-08"
@@ -1618,7 +1699,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
 
 
 def get_analytics_payload(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     range_type: str = "all",
     custom_start: str | None = None,
     custom_end: str | None = None,
@@ -1690,21 +1771,21 @@ def get_analytics_payload(
 
     total_dsa_completed = conn.execute(
         """
-        SELECT COUNT(*) FROM daily_tasks
+        SELECT COUNT(*) AS cnt FROM daily_tasks
         WHERE task_type IN ('dsa_new', 'dsa_revision') AND status = 'completed'
         """
-    ).fetchone()[0]
+    ).fetchone()["cnt"]
     total_revision_completed = conn.execute(
         """
-        SELECT COUNT(*) FROM daily_tasks
+        SELECT COUNT(*) AS cnt FROM daily_tasks
         WHERE task_type = 'dsa_revision' AND status = 'completed'
         """
-    ).fetchone()[0]
+    ).fetchone()["cnt"]
 
-    total_tasks_all = conn.execute("SELECT COUNT(*) FROM daily_tasks").fetchone()[0]
+    total_tasks_all = conn.execute("SELECT COUNT(*) AS cnt FROM daily_tasks").fetchone()["cnt"]
     completed_tasks_all = conn.execute(
-        "SELECT COUNT(*) FROM daily_tasks WHERE status = 'completed'"
-    ).fetchone()[0]
+        "SELECT COUNT(*) AS cnt FROM daily_tasks WHERE status = 'completed'"
+    ).fetchone()["cnt"]
     overall_completion_pct = (
         round((completed_tasks_all / total_tasks_all) * 100, 1)
         if total_tasks_all > 0
@@ -1872,17 +1953,17 @@ def get_analytics_payload(
 
     week_dsa_completed = conn.execute(
         """
-        SELECT COUNT(*) FROM daily_tasks
+        SELECT COUNT(*) AS cnt FROM daily_tasks
         WHERE task_type IN ('dsa_new', 'dsa_revision')
           AND status = 'completed'
           AND date >= ? AND date <= ?
         """,
         (week_start_d.isoformat(), today_str),
-    ).fetchone()[0]
+    ).fetchone()["cnt"]
 
     backlog_remaining = conn.execute(
-        "SELECT COUNT(*) FROM backlog_items WHERE status = 'pending'"
-    ).fetchone()[0]
+        "SELECT COUNT(*) AS cnt FROM backlog_items WHERE status = 'pending'"
+    ).fetchone()["cnt"]
 
     task_counts = {
         r["date"]: {"completed": int(r["completed_cnt"]), "total": int(r["total_cnt"])}
@@ -1963,20 +2044,20 @@ def get_analytics_payload(
     )
     week_revisions = conn.execute(
         """
-        SELECT COUNT(*) FROM daily_tasks
+        SELECT COUNT(*) AS cnt FROM daily_tasks
         WHERE task_type = 'dsa_revision' AND status = 'completed'
           AND date >= ? AND date <= ?
         """,
         (week_start_d.isoformat(), today_str),
-    ).fetchone()[0]
+    ).fetchone()["cnt"]
     week_backlog_created = conn.execute(
-        "SELECT COUNT(*) FROM backlog_items WHERE origin_date >= ? AND origin_date <= ?",
+        "SELECT COUNT(*) AS cnt FROM backlog_items WHERE origin_date >= ? AND origin_date <= ?",
         (week_start_d.isoformat(), today_str),
-    ).fetchone()[0]
+    ).fetchone()["cnt"]
     week_backlog_completed = conn.execute(
-        "SELECT COUNT(*) FROM backlog_items WHERE status = 'completed' AND resolved_date >= ? AND resolved_date <= ?",
+        "SELECT COUNT(*) AS cnt FROM backlog_items WHERE status = 'completed' AND resolved_date >= ? AND resolved_date <= ?",
         (week_start_d.isoformat(), today_str),
-    ).fetchone()[0]
+    ).fetchone()["cnt"]
 
     return {
         "filter": {
@@ -2059,7 +2140,7 @@ def get_analytics_payload(
     }
 
 
-def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def get_history_list(conn: DBConnection) -> list[dict[str, Any]]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)
@@ -2149,7 +2230,7 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return history
 
 
-def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str]:
+def export_study_data(conn: DBConnection, fmt: str) -> tuple[str, str, str]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)

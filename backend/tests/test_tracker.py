@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -9,15 +10,35 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app.auth import hash_password
+
     db_file = tmp_path / "test_tracker.db"
+    test_email = "owner@tracker.local"
+    test_password = "OwnerPass_" + secrets.token_hex(6)
+
     monkeypatch.setenv("TRACKER_DB_PATH", str(db_file))
     monkeypatch.setenv("TRACKER_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("TRACKER_UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("SECRET_KEY", secrets.token_urlsafe(40))
+    monkeypatch.setenv("OWNER_EMAIL", test_email)
+    monkeypatch.setenv("OWNER_USERNAME", "Aman")
+    monkeypatch.setenv("OWNER_PASSWORD_HASH", hash_password(test_password))
+    monkeypatch.setenv("ALLOW_INITIAL_SETUP", "false")
 
     from app.database import init_db
     from app.main import app
 
     init_db()
     with TestClient(app) as test_client:
+        login_res = test_client.post(
+            "/api/auth/login",
+            json={"identifier": test_email, "password": test_password},
+        )
+        assert login_res.status_code == 200
+        csrf_token = login_res.json()["csrf_token"]
+        test_client.headers.update({"X-CSRF-Token": csrf_token})
+        test_client.test_email = test_email  # type: ignore[attr-defined]
+        test_client.test_password = test_password  # type: ignore[attr-defined]
         yield test_client
 
 
@@ -219,18 +240,29 @@ def test_11_12_13_backlog_transfer_completion_credits_today_and_carry_forward(
 def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    from app.auth import hash_password
     from app.database import db_session, init_db
     from app.main import app
     from app.services import ensure_day_initialized
     from app.time_utils import get_zone, split_interval_by_local_date
 
     db_file = tmp_path / "persist.db"
+    test_email = "persist@tracker.local"
+    test_pw = "Persist_" + secrets.token_hex(6)
     monkeypatch.setenv("TRACKER_DB_PATH", str(db_file))
     monkeypatch.setenv("TRACKER_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("SECRET_KEY", secrets.token_urlsafe(40))
+    monkeypatch.setenv("OWNER_EMAIL", test_email)
+    monkeypatch.setenv("OWNER_USERNAME", "Aman")
+    monkeypatch.setenv("OWNER_PASSWORD_HASH", hash_password(test_pw))
+    monkeypatch.setenv("ALLOW_INITIAL_SETUP", "false")
     init_db()
 
     # First backend lifecycle
     with TestClient(app) as c1:
+        login1 = c1.post("/api/auth/login", json={"identifier": test_email, "password": test_pw})
+        assert login1.status_code == 200
+        c1.headers.update({"X-CSRF-Token": login1.json()["csrf_token"]})
         day = c1.get("/api/day/today").json()
         topic = day["revision_topic"]
         assert topic
@@ -247,6 +279,9 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
 
     # Simulated backend restart (new TestClient against same SQLite DB)
     with TestClient(app) as c2:
+        login2 = c2.post("/api/auth/login", json={"identifier": test_email, "password": test_pw})
+        assert login2.status_code == 200
+        c2.headers.update({"X-CSRF-Token": login2.json()["csrf_token"]})
         day2 = c2.get("/api/day/today").json()
         assert day2["revision_topic"] == topic
         assert day2["studied_seconds"] == 3000  # 50m persisted across restart
@@ -540,3 +575,206 @@ def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
     assert today_target == 405
     assert today_sql_task["target_minutes"] == 90
     assert "90 minutes" in today_sql_task["title"]
+
+
+def test_private_single_owner_auth_security_csrf_rate_limit_and_logout(client: TestClient):
+    from app.main import app
+
+    # Health stays public without leaking credentials
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert "password" not in health.text.lower()
+
+    # Unauthenticated client cannot access ANY private endpoint
+    with TestClient(app) as anon:
+        status_res = anon.get("/api/auth/status")
+        assert status_res.status_code == 200
+        assert status_res.json()["authenticated"] is False
+        assert status_res.json()["public_registration_enabled"] is False
+        assert status_res.json()["owner"] is None
+
+        for endpoint in (
+            "/api/day/today",
+            "/api/settings",
+            "/api/analytics",
+            "/api/coins",
+            "/api/backups",
+            "/api/files",
+            "/api/history",
+        ):
+            assert anon.get(endpoint).status_code == 401
+
+        # Public registration & second owner creation disabled
+        assert anon.post("/api/auth/register", json={"email": "x@y.com"}).status_code == 403
+        assert anon.post("/api/auth/signup", json={"email": "x@y.com"}).status_code == 403
+        assert (
+            anon.post(
+                "/api/auth/setup",
+                json={"email": "other@example.com", "username": "Other", "password": "Password123!"},
+            ).status_code
+            == 403
+        )
+
+        # Wrong password -> 401, repeated failures -> 429 rate limit
+        for i in range(5):
+            r = anon.post(
+                "/api/auth/login",
+                json={"identifier": client.test_email, "password": f"wrong_{i}"},  # type: ignore[attr-defined]
+            )
+            assert r.status_code == 401
+        blocked = anon.post(
+            "/api/auth/login",
+            json={"identifier": client.test_email, "password": client.test_password},  # type: ignore[attr-defined]
+        )
+        assert blocked.status_code == 429
+
+    # CSRF check: missing CSRF token blocks mutating request even when cookie is valid
+    with TestClient(app) as other_dev:
+        # Clear rate limit window for IP by logging in after clearing login_attempts in test DB
+        from app.database import db_session
+
+        with db_session() as conn:
+            conn.execute("DELETE FROM login_attempts")
+
+        ok = other_dev.post(
+            "/api/auth/login",
+            json={"identifier": client.test_email, "password": client.test_password},  # type: ignore[attr-defined]
+        )
+        assert ok.status_code == 200
+        bad_csrf = other_dev.post(
+            "/api/extra-study",
+            json={"subject_key": "dsa", "duration_minutes": 30},
+        )
+        assert bad_csrf.status_code == 403
+
+        # Logout revokes session and blocks subsequent authenticated calls
+        assert other_dev.post("/api/auth/logout").status_code == 200
+        assert other_dev.get("/api/day/today").status_code == 401
+
+
+def test_session_expiration_enforced(client: TestClient):
+    from app.database import db_session
+
+    with db_session() as conn:
+        past_iso = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        conn.execute("UPDATE auth_sessions SET expires_at = ?", (past_iso,))
+
+    res = client.get("/api/day/today")
+    assert res.status_code == 401
+
+
+def test_cross_device_sync_idempotency_coin_audit_and_restart_persistence(
+    client: TestClient,
+):
+    from app.database import init_db
+    from app.main import app
+
+    # Device 1 (laptop) logs 60m extra study with Idempotency-Key (replay retry safe)
+    idem_headers = {
+        "X-CSRF-Token": client.headers["X-CSRF-Token"],
+        "Idempotency-Key": "sync-test-extra-1",
+    }
+    e1 = client.post(
+        "/api/extra-study",
+        json={"subject_key": "dsa", "duration_minutes": 60, "description": "Graphs"},
+        headers=idem_headers,
+    )
+    e2 = client.post(
+        "/api/extra-study",
+        json={"subject_key": "dsa", "duration_minutes": 60, "description": "Graphs"},
+        headers=idem_headers,
+    )
+    assert e1.status_code == 200 and e2.status_code == 200
+    assert e1.json()["id"] == e2.json()["id"]
+    entry_id = e1.json()["id"]
+
+    # Re-initialize DB (simulates backend restart without data loss)
+    init_db()
+
+    # Device 2 (mobile browser logging in separately) sees identical cloud data & coin audit
+    with TestClient(app) as mobile:
+        m_login = mobile.post(
+            "/api/auth/login",
+            json={"identifier": "Aman", "password": client.test_password},  # type: ignore[attr-defined]
+        )
+        assert m_login.status_code == 200
+        mobile.headers.update({"X-CSRF-Token": m_login.json()["csrf_token"]})
+
+        m_day = mobile.get("/api/day/today").json()
+        assert m_day["extra_seconds"] == 3600
+        assert m_day["coin_summary"]["total_coins"] == 1
+
+        m_coins = mobile.get("/api/coins").json()
+        assert m_coins["total_coins"] == 1
+        assert len(m_coins["transactions"]) >= 1
+        assert m_coins["transactions"][0]["delta_coins"] == 1
+
+        # Mobile deletes the extra study entry -> coin balance recalculates back to 0 and audits -1
+        assert mobile.delete(f"/api/extra-study/{entry_id}").status_code == 200
+        m_coins_after = mobile.get("/api/coins").json()
+        assert m_coins_after["total_coins"] == 0
+        assert m_coins_after["transactions"][0]["delta_coins"] == -1
+
+    # Laptop immediately observes mobile's change
+    assert client.get("/api/day/today").json()["extra_seconds"] == 0
+
+
+def test_private_file_upload_validation_download_and_delete(client: TestClient):
+    from app.main import app
+
+    # Reject disallowed executable/unknown file type
+    bad = client.post(
+        "/api/files",
+        files={"file": ("malware.exe", b"MZ...", "application/x-msdownload")},
+    )
+    assert bad.status_code == 400
+
+    # Upload valid study notes attachment
+    up = client.post(
+        "/api/files",
+        files={"file": ("dp_notes.txt", b"Bellman equations & memoization", "text/plain")},
+        data={"category": "notes", "notes": "DP revision sheet"},
+    )
+    assert up.status_code == 200
+    file_meta = up.json()
+    file_id = file_meta["id"]
+    assert file_meta["original_filename"] == "dp_notes.txt"
+    assert file_meta["storage_provider"] == "local"
+
+    # Unauthenticated download blocked
+    with TestClient(app) as anon:
+        assert anon.get(f"/api/files/{file_id}").status_code == 401
+
+    # Authenticated owner downloads exact content
+    dl = client.get(f"/api/files/{file_id}")
+    assert dl.status_code == 200
+    assert dl.content == b"Bellman equations & memoization"
+
+    assert client.delete(f"/api/files/{file_id}").status_code == 200
+    assert client.get(f"/api/files/{file_id}").status_code == 404
+
+
+def test_postgres_sql_translation_and_real_sqlite_migration_dry_run():
+    from app.database import build_schema_sql, translate_sql_for_postgres
+    from app.migrate_sqlite_to_postgres import inspect_sqlite_source
+
+    pg_sql = translate_sql_for_postgres(
+        "INSERT OR IGNORE INTO settings (id, timezone) VALUES (?, 'Asia/Kolkata?')"
+    )
+    assert "INSERT INTO settings" in pg_sql
+    assert "%s" in pg_sql
+    assert "'Asia/Kolkata?'" in pg_sql
+    assert "ON CONFLICT DO NOTHING" in pg_sql
+
+    pg_ddl = build_schema_sql("postgres")
+    assert "SERIAL PRIMARY KEY" in pg_ddl
+    assert "AUTOINCREMENT" not in pg_ddl
+    assert "owner_accounts" in pg_ddl
+    assert "coin_transactions" in pg_ddl
+    assert "uploaded_files" in pg_ddl
+
+    real_db = Path(__file__).resolve().parent.parent / "data" / "tracker.db"
+    if real_db.exists():
+        summary = inspect_sqlite_source(real_db)
+        assert summary["table_counts"]["settings"] == 1
+        assert summary["table_counts"]["subjects"] == 5

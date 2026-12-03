@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Download, HardDrive, Plus, RotateCcw, Save, Trash2, Upload, X } from "lucide-react";
+import { Download, FileText, HardDrive, Plus, RotateCcw, Save, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
-import type { BackupListResponse, SubjectConfig, ThemeMode } from "../types";
+import type { BackupListResponse, SubjectConfig, ThemeMode, UploadedFileItem } from "../types";
 
 const DEFAULT_REVISION_TOPICS = [
   "Arrays",
@@ -41,6 +41,9 @@ export const SettingsPage: React.FC = () => {
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
   const [restoreConfirmInput, setRestoreConfirmInput] = useState("");
+  const [files, setFiles] = useState<UploadedFileItem[]>([]);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [fileNotes, setFileNotes] = useState("");
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderTime, setReminderTime] = useState("20:00");
@@ -66,8 +69,18 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const loadFiles = async () => {
+    try {
+      const res = await api.listFiles();
+      setFiles(res.files);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     loadBackups();
+    loadFiles();
   }, []);
 
   useEffect(() => {
@@ -551,50 +564,50 @@ export const SettingsPage: React.FC = () => {
           Data Export &amp; Safety
         </h2>
         <div className="flex flex-wrap items-center gap-2.5">
-          <a
-            href={api.exportUrl("csv")}
-            download="tracker_study_history.csv"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("csv", "tracker_study_history.csv")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Export Study History (CSV)
-          </a>
+          </button>
 
-          <a
-            href={api.exportUrl("json")}
-            download="tracker_study_history.json"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("json", "tracker_study_history.json")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Export Full Backup (JSON)
-          </a>
+          </button>
 
-          <a
-            href={api.exportUrl("coins_csv")}
-            download="tracker_coin_history.csv"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("coins_csv", "tracker_coin_history.csv")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Coin History (CSV)
-          </a>
+          </button>
 
-          <a
-            href={api.exportUrl("journal_json")}
-            download="tracker_journal_entries.json"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("journal_json", "tracker_journal_entries.json")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Journal Entries (JSON)
-          </a>
+          </button>
 
-          <a
-            href={api.exportUrl("analytics_json")}
-            download="tracker_analytics.json"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("analytics_json", "tracker_analytics.json")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Analytics (JSON)
-          </a>
+          </button>
         </div>
 
         {/* Automatic & Manual Database Backups */}
@@ -646,19 +659,30 @@ export const SettingsPage: React.FC = () => {
                     </span>
                     <span className="ml-2 text-[11px] text-[var(--text-muted)]">
                       {(b.size_bytes / 1024).toFixed(1)} KB
+                      {b.storage_provider ? ` · ${b.storage_provider}` : ""}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRestoreTarget(b.filename);
-                      setRestoreConfirmInput("");
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <Upload className="h-3 w-3" />
-                    Restore
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => api.downloadBackup(b.filename)}
+                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <Download className="h-3 w-3" />
+                      Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRestoreTarget(b.filename);
+                        setRestoreConfirmInput("");
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <Upload className="h-3 w-3" />
+                      Restore
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -702,6 +726,105 @@ export const SettingsPage: React.FC = () => {
                   Cancel
                 </button>
               </div>
+            </div>
+          )}
+        </div>
+
+        {/* Private Cloud Study Attachments */}
+        <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <FileText className="h-3.5 w-3.5 text-indigo-500" />
+                Private Study Attachments
+              </h3>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Allowed: PNG, JPEG, WEBP, PDF, TXT, MD (max 10 MB). Stored via configured persistent cloud object storage &amp; owner-authenticated downloads.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={fileNotes}
+              onChange={(e) => setFileNotes(e.target.value)}
+              placeholder="Optional note for attachment..."
+              className="min-w-[180px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+            />
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]">
+              <Upload className="h-3.5 w-3.5" />
+              {uploadingFile ? "Uploading..." : "Upload File"}
+              <input
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md"
+                disabled={uploadingFile}
+                className="hidden"
+                onChange={async (e) => {
+                  const chosen = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!chosen) return;
+                  setUploadingFile(true);
+                  setErrorMsg(null);
+                  try {
+                    await api.uploadFile(chosen, "attachment", fileNotes);
+                    setFileNotes("");
+                    await loadFiles();
+                    setStatusMsg(`Uploaded "${chosen.name}".`);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : "File upload failed.");
+                  } finally {
+                    setUploadingFile(false);
+                  }
+                }}
+              />
+            </label>
+          </div>
+
+          {files.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] max-h-44 overflow-y-auto">
+              {files.map((f) => (
+                <div
+                  key={f.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {f.original_filename}
+                    </span>
+                    <span className="ml-2 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-muted)]">
+                      {f.storage_provider}
+                    </span>
+                    <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+                      {(f.size_bytes / 1024).toFixed(1)} KB
+                    </span>
+                    {f.notes && (
+                      <div className="text-[11px] text-[var(--text-secondary)]">{f.notes}</div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => api.downloadFile(f.id, f.original_filename)}
+                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    >
+                      <Download className="h-3 w-3" />
+                      Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.deleteFile(f.id);
+                        await loadFiles();
+                      }}
+                      className="rounded border border-red-500/30 p-1 text-red-500 hover:bg-red-500/10"
+                      aria-label="Delete file"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

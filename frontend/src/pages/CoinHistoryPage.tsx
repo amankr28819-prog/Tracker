@@ -43,14 +43,14 @@ export const CoinHistoryPage: React.FC = () => {
           </p>
         </div>
 
-        <a
-          href={api.exportUrl("coins_csv")}
-          download="tracker_coin_history.csv"
+        <button
+          type="button"
+          onClick={() => api.downloadExport("coins_csv", "tracker_coin_history.csv")}
           className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
         >
           <Download className="h-3.5 w-3.5" />
           Export Coin History (CSV)
-        </a>
+        </button>
       </div>
 
       {/* KPI Cards */}
@@ -175,6 +175,59 @@ export const CoinHistoryPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </div>
+
+      {/* Auditable Coin Balance Changes */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+        <div className="border-b border-[var(--border-subtle)] px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            Coin Balance Audit History
+          </h2>
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            Every task completion, undo, stopwatch log, and extra study edit is audited here.
+          </p>
+        </div>
+
+        {!data.transactions || data.transactions.length === 0 ? (
+          <div className="p-6 text-center text-xs text-[var(--text-muted)]">
+            No balance change transactions recorded yet.
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--border-subtle)] max-h-72 overflow-y-auto">
+            {data.transactions.map((tx) => (
+              <div
+                key={tx.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-xs"
+              >
+                <div>
+                  <div className="font-medium text-[var(--text-primary)]">{tx.reason}</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {formatDisplayDate(tx.event_date)} ·{" "}
+                    {tx.delta_minutes >= 0 ? `+${tx.delta_minutes}` : tx.delta_minutes} min (total{" "}
+                    {tx.eligible_minutes_after}m)
+                  </div>
+                </div>
+                <div className="text-right font-mono-tabular">
+                  <span
+                    className={`font-semibold ${
+                      tx.delta_coins > 0
+                        ? "text-amber-500"
+                        : tx.delta_coins < 0
+                          ? "text-red-500"
+                          : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {tx.delta_coins > 0 ? `+${tx.delta_coins}` : tx.delta_coins} coin
+                    {Math.abs(tx.delta_coins) === 1 ? "" : "s"}
+                  </span>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Balance: {tx.balance_after}
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>

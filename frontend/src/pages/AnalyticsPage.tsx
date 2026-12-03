@@ -206,14 +206,14 @@ export const AnalyticsPage: React.FC = () => {
             ))}
           </div>
 
-          <a
-            href={api.exportUrl("analytics_json")}
-            download="tracker_analytics.json"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("analytics_json", "tracker_analytics.json")}
             className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
             <Download className="h-3.5 w-3.5" />
             Export JSON
-          </a>
+          </button>
 
           <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
             {FILTER_OPTIONS.map((opt) => (

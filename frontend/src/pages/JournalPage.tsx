@@ -104,14 +104,14 @@ export const JournalPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href={api.exportUrl("journal_json")}
-            download="tracker_journal_entries.json"
+          <button
+            type="button"
+            onClick={() => api.downloadExport("journal_json", "tracker_journal_entries.json")}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Export Journal
-          </a>
+          </button>
           <button
             type="button"
             onClick={openNewForm}

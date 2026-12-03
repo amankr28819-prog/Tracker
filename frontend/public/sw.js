@@ -20,8 +20,8 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // Never intercept or fake API mutations/reads when online; only fall back to cached GET shell assets
-  if (url.pathname.startsWith("/api/")) {
+  // Never intercept API requests (online or cross-origin)
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
     return;
   }
 

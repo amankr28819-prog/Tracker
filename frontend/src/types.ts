@@ -145,6 +145,19 @@ export interface SqlProgress {
   until_date?: string;
 }
 
+export interface CoinTransactionItem {
+  id: number;
+  event_date: string;
+  delta_coins: number;
+  balance_after: number;
+  delta_minutes: number;
+  eligible_minutes_after: number;
+  reason: string;
+  reference_type: string;
+  reference_id: string;
+  created_at: string;
+}
+
 export interface CoinSummaryPayload {
   total_coins: number;
   coins_today: number;
@@ -163,6 +176,7 @@ export interface CoinSummaryPayload {
     cumulative_coins: number;
     carry_forward_minutes: number;
   }>;
+  transactions?: CoinTransactionItem[];
 }
 
 export interface DayPayload {
@@ -478,8 +492,54 @@ export interface BackupListResponse {
     filename: string;
     backup_type: string;
     size_bytes: number;
+    storage_provider?: string;
+    checksum_sha256?: string;
     created_at: string;
   }>;
+}
+
+export interface UploadedFileItem {
+  id: number;
+  original_filename: string;
+  stored_key: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  category: string;
+  storage_provider: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface AuthOwner {
+  id: number;
+  email: string;
+  username: string;
+}
+
+export interface AuthStatusResponse {
+  authenticated: boolean;
+  setup_required: boolean;
+  public_registration_enabled: boolean;
+  can_bootstrap: boolean;
+  owner: AuthOwner | null;
+  csrf_token: string | null;
+}
+
+export interface LoginResponse {
+  authenticated: boolean;
+  owner: AuthOwner;
+  csrf_token: string;
+  expires_at: string;
+}
+
+export type SyncStatusKind = "idle" | "saving" | "saved" | "offline" | "error";
+
+export interface SyncStatusState {
+  status: SyncStatusKind;
+  message?: string;
+  queuedCount: number;
+  lastSavedAt: number | null;
 }
 
 export interface TimerConflictResponse {

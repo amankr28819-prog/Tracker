@@ -1,29 +1,46 @@
-# Tracker — Personal Study Tracker
+# Tracker — Personal Study Tracker (Private Cloud Edition)
 
-A personal study-tracking dashboard built for tracking Semester 4 holiday preparation without AI suggestions or auto-generated plans. You decide what to study; Tracker provides checklists, persistent real-time timers, automatic backlog rollover, daily history, and analytics.
+A private, single-owner study-tracking cloud application built for Semester 4 preparation without AI-suggested topics or generated study plans. You decide what to study; Tracker provides checklists, real-time persistent stopwatches, automatic backlog rollover, daily history, coin rewards, journal reflections, and analytics synchronized across all devices via a single central PostgreSQL database.
 
 ## Tech Stack
 
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS, Lucide Icons, Recharts
-- **Backend:** Python, FastAPI, SQLite (via `sqlite3` with `Asia/Kolkata` timezone handling)
+- **Frontend (Vercel):** React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons, Recharts, PWA shell
+- **Backend (Render):** Python, FastAPI, Uvicorn
+- **Database:** Managed PostgreSQL in production (`DATABASE_URL`), SQLite for local development
+- **Security & Auth:** Single owner account (`owner_accounts` id=1), `scrypt` password hashing, `HttpOnly` DB-backed sessions, CSRF header validation (`X-CSRF-Token`), IP login rate limiting, public registration permanently disabled
+- **Cloud Storage & Backups:** Automatic daily & manual verified JSON snapshots in PostgreSQL (+ optional S3/R2 bucket via `boto3`), plus full CSV/JSON export
 
-## Features
+## Setup Owner Credentials
 
-- **Dashboard:** Personalized greeting, Semester 4 countdown, daily study target progress (`405m / 6h 45m` default), live timer totals, study streak, and daily notes.
-- **DSA Tracker:** 4 daily New Question checklists + 1 daily Random Revision Topic (persisted per day, regenerable on demand), manual question metadata, and dedicated persistent DSA timer.
-- **Deep Learning Tracker:** Two 45-minute daily sessions + manual progress log for the 84-video CampusX playlist.
-- **Advanced ML, SQL & English Trackers:** Dedicated daily checklists and timers, including a 10-day SQL progress counter that automatically steps down after Day 10 unless overridden in Settings.
-- **Real-Time Persistent Timers:** Timestamp-based `HH:MM:SS` timers saved in SQLite, surviving page refreshes and midnight transitions, with single-active-timer enforcement and confirmation before switching.
-- **Focus Mode:** Distraction-free full-screen timer view.
-- **Automatic Backlog:** Unfinished tasks roll over into Backlog without altering past historical records or inflating the new day's target.
-- **Analytics, Calendar & History:** Lifetime totals, 7-day charts, clickable study calendar, immutable daily history snapshots, CSV/JSON export, and Dark/Light themes.
-
-## Quick Start (Windows)
-
-Run `start.bat` (or `.\start.ps1` in PowerShell) from the repository root, or start services manually:
+Generate secure credentials locally (never commit passwords or `.env` files):
 
 ```powershell
-# Backend
+cd backend
+.\.venv\Scripts\python.exe -m app.setup_owner --hash-only --email "you@example.com" --username "Aman"
+```
+
+Copy the generated `OWNER_EMAIL`, `OWNER_PASSWORD_HASH`, and `SECRET_KEY` into your Render environment variables (or `backend/.env` locally).
+
+## Migrate Existing Local SQLite Data to PostgreSQL
+
+Inspect your local SQLite database (`backend/data/tracker.db`) without modifying it:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m app.migrate_sqlite_to_postgres --dry-run
+```
+
+Migrate and verify row counts, study duration sums, coins, journal entries, and historical summaries against PostgreSQL:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m app.migrate_sqlite_to_postgres --sqlite-path data/tracker.db --postgres-url "postgresql://..."
+```
+
+## Local Development (Windows)
+
+```powershell
+# Backend (configure backend/.env or run setup_owner once for local login)
 cd backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 

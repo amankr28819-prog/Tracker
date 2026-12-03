@@ -1,13 +1,40 @@
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from typing import Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
 
-from .database import db_session, init_db, seed_defaults
+from .auth import (
+    authenticate_and_create_session,
+    create_owner_account_once,
+    has_owner_configured,
+    require_owner,
+    resolve_session_from_request,
+    revoke_current_session,
+)
+from .config import get_config
+from .database import (
+    DBConnection,
+    db_session,
+    init_db,
+    seed_defaults,
+    sync_semester_periods,
+)
 from .metrics import (
     compute_coin_summary,
     compute_consistency_and_streaks,
@@ -15,6 +42,7 @@ from .metrics import (
     compute_personal_bests,
     create_db_backup,
     ensure_daily_auto_backup,
+    get_backup_download_bytes,
     get_heatmap_payload,
     list_db_backups,
     restore_db_backup,
@@ -25,8 +53,10 @@ from .schemas import (
     DayNotesUpdate,
     DlCourseEntryIn,
     DsaQuestionUpdate,
+    InitialOwnerSetupRequest,
     JournalEntryIn,
     JournalEntryUpdate,
+    LoginRequest,
     ManualStudyEntryIn,
     ManualStudyEntryUpdate,
     ResetDataRequest,
@@ -59,6 +89,12 @@ from .services import (
     update_journal_entry,
     update_manual_study_entry,
 )
+from .storage import (
+    delete_owner_file,
+    download_owner_file,
+    list_owner_files,
+    upload_owner_file,
+)
 from .time_utils import DEFAULT_START_DATE, local_today_str, utc_now_iso
 
 
@@ -74,42 +110,182 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Tracker Study API", version="2.0.0", lifespan=lifespan)
+cfg = get_config()
+app = FastAPI(
+    title="Tracker Study API",
+    version="3.0.0",
+    lifespan=lifespan,
+    docs_url=None if cfg.is_production else "/docs",
+    redoc_url=None if cfg.is_production else "/redoc",
+    openapi_url=None if cfg.is_production else "/openapi.json",
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:4173",
-        "http://127.0.0.1:4173",
-    ],
+    allow_origins=list(cfg.cors_origins),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key"],
 )
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return response
+
+
+def _check_idempotency(
+    conn: DBConnection, endpoint: str, idempotency_key: str | None
+) -> Optional[dict]:
+    if not idempotency_key:
+        return None
+    row = conn.execute(
+        "SELECT endpoint, response_json FROM idempotency_keys WHERE key = ?",
+        (idempotency_key.strip()[:120],),
+    ).fetchone()
+    if row and row["endpoint"] == endpoint:
+        return json.loads(row["response_json"])
+    return None
+
+
+def _save_idempotency(
+    conn: DBConnection, endpoint: str, idempotency_key: str | None, payload: dict
+) -> None:
+    if not idempotency_key:
+        return
+    conn.execute(
+        """
+        INSERT INTO idempotency_keys (key, endpoint, response_json, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT DO NOTHING
+        """,
+        (idempotency_key.strip()[:120], endpoint, json.dumps(payload), utc_now_iso()),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public Health & Private Auth Endpoints
+# ---------------------------------------------------------------------------
 
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok"}
+    live_cfg = get_config()
+    return {
+        "status": "ok",
+        "database": "postgres" if live_cfg.is_postgres else "sqlite",
+        "environment": live_cfg.environment,
+    }
 
 
-@app.get("/api/day/today")
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    live_cfg = get_config()
+    with db_session() as conn:
+        owner_configured = has_owner_configured(conn)
+        sess = resolve_session_from_request(conn, request)
+        return {
+            "authenticated": sess is not None,
+            "setup_required": not owner_configured,
+            "public_registration_enabled": False,
+            "can_bootstrap": live_cfg.allow_initial_setup and (not owner_configured),
+            "owner": (
+                {
+                    "id": int(sess["owner_id"]),
+                    "email": sess["email"],
+                    "username": sess["username"],
+                }
+                if sess
+                else None
+            ),
+            "csrf_token": sess["csrf_token"] if sess else None,
+        }
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginRequest, request: Request, response: Response):
+    with db_session() as conn:
+        return authenticate_and_create_session(
+            conn, payload.identifier, payload.password, request, response
+        )
+
+
+@app.post("/api/auth/setup")
+def initial_owner_setup(
+    payload: InitialOwnerSetupRequest, request: Request, response: Response
+):
+    live_cfg = get_config()
+    with db_session() as conn:
+        if not live_cfg.allow_initial_setup or has_owner_configured(conn):
+            raise HTTPException(
+                status_code=403,
+                detail="Public registration is disabled. Owner account is already configured.",
+            )
+        create_owner_account_once(
+            conn, payload.email, payload.username, payload.password
+        )
+        return authenticate_and_create_session(
+            conn, payload.email, payload.password, request, response
+        )
+
+
+@app.post("/api/auth/register")
+@app.post("/api/auth/signup")
+def disabled_public_registration():
+    raise HTTPException(
+        status_code=403,
+        detail="Public registration is disabled. Tracker is a private single-owner application.",
+    )
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response):
+    revoke_current_session(request, response)
+    return {"authenticated": False}
+
+
+# ---------------------------------------------------------------------------
+# Authenticated Owner Router — ALL private study endpoints live here
+# ---------------------------------------------------------------------------
+
+protected = APIRouter(prefix="/api", dependencies=[Depends(require_owner)])
+
+
+@protected.get("/auth/me")
+def get_current_owner(owner: dict = Depends(require_owner)):
+    return {
+        "authenticated": True,
+        "owner": {
+            "id": owner["owner_id"],
+            "email": owner["email"],
+            "username": owner["username"],
+        },
+        "csrf_token": owner["csrf_token"],
+        "expires_at": owner["expires_at"],
+    }
+
+
+@protected.get("/day/today")
 def get_today():
     with db_session() as conn:
         today_str = ensure_day_initialized(conn)
         return get_day_payload(conn, today_str)
 
 
-@app.post("/api/day/ensure")
+@protected.post("/day/ensure")
 def ensure_day():
     with db_session() as conn:
         today_str = ensure_day_initialized(conn)
         return get_day_payload(conn, today_str)
 
 
-@app.get("/api/day/{date_str}")
+@protected.get("/day/{date_str}")
 def get_specific_day(date_str: str):
     with db_session() as conn:
         ensure_day_initialized(conn)
@@ -124,7 +300,7 @@ def get_specific_day(date_str: str):
         return get_day_payload(conn, date_str)
 
 
-@app.put("/api/day/{date_str}/notes")
+@protected.put("/day/{date_str}/notes")
 def update_day_notes(date_str: str, payload: DayNotesUpdate):
     with db_session() as conn:
         ensure_day_initialized(conn)
@@ -137,7 +313,7 @@ def update_day_notes(date_str: str, payload: DayNotesUpdate):
         return get_day_payload(conn, date_str)
 
 
-@app.post("/api/day/{date_str}/revision-topic/regenerate")
+@protected.post("/day/{date_str}/revision-topic/regenerate")
 def regenerate_topic(date_str: str):
     with db_session() as conn:
         today_str = ensure_day_initialized(conn)
@@ -149,7 +325,7 @@ def regenerate_topic(date_str: str):
         return {"date": date_str, "revision_topic": new_topic}
 
 
-@app.patch("/api/tasks/{task_id}")
+@protected.patch("/tasks/{task_id}")
 def update_task(task_id: int, payload: TaskUpdate):
     with db_session() as conn:
         try:
@@ -163,7 +339,7 @@ def update_task(task_id: int, payload: TaskUpdate):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.patch("/api/dsa/questions/{task_id}")
+@protected.patch("/dsa/questions/{task_id}")
 def update_dsa_question(task_id: int, payload: DsaQuestionUpdate):
     with db_session() as conn:
         q = conn.execute(
@@ -231,21 +407,21 @@ def update_dsa_question(task_id: int, payload: DsaQuestionUpdate):
         return res
 
 
-@app.get("/api/dsa/revision-history")
+@protected.get("/dsa/revision-history")
 def get_revision_history():
     with db_session() as conn:
         ensure_day_initialized(conn)
         return {"items": list_dsa_revision_history(conn)}
 
 
-@app.get("/api/timers")
+@protected.get("/timers")
 def list_timers():
     with db_session() as conn:
         ensure_day_initialized(conn)
         return {"timers": serialize_timers(conn)}
 
 
-@app.post("/api/timers/{timer_key}/{action}")
+@protected.post("/timers/{timer_key}/{action}")
 def timer_action(
     timer_key: str,
     action: Literal["start", "pause", "resume", "stop", "reset"],
@@ -254,7 +430,7 @@ def timer_action(
     req = payload or TimerActionRequest()
     with db_session() as conn:
         try:
-            result = handle_timer_action(
+            return handle_timer_action(
                 conn,
                 timer_key=timer_key,
                 action=action,
@@ -262,12 +438,11 @@ def timer_action(
                 discard_current=req.discard_current,
                 complete_task=req.complete_task,
             )
-            return result
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/backlog")
+@protected.get("/backlog")
 def list_backlog(
     status: Optional[Literal["pending", "completed", "skipped", "all"]] = Query(default="all"),
     age: Optional[Literal["all", "today", "1-3", "4-7", "gt7"]] = Query(default="all"),
@@ -299,7 +474,7 @@ def list_backlog(
         return {"items": enriched}
 
 
-@app.post("/api/backlog/{item_id}/{action}")
+@protected.post("/backlog/{item_id}/{action}")
 def resolve_backlog_item(
     item_id: int,
     action: Literal["complete", "skip", "reopen"],
@@ -314,7 +489,6 @@ def resolve_backlog_item(
                 action=action,
                 notes=payload.notes if payload else None,
             )
-            # Attach age fields
             row = conn.execute(
                 """
                 SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
@@ -329,18 +503,24 @@ def resolve_backlog_item(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/api/extra-study")
+@protected.get("/extra-study")
 def get_extra_study(date: Optional[str] = Query(default=None)):
     with db_session() as conn:
         ensure_day_initialized(conn)
         return {"entries": list_manual_study_entries(conn, date)}
 
 
-@app.post("/api/extra-study")
-def create_extra_study(payload: ManualStudyEntryIn):
+@protected.post("/extra-study")
+def create_extra_study(
+    payload: ManualStudyEntryIn,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
     with db_session() as conn:
+        cached = _check_idempotency(conn, "/extra-study", idempotency_key)
+        if cached is not None:
+            return cached
         ensure_day_initialized(conn)
-        return add_manual_study_entry(
+        created = add_manual_study_entry(
             conn,
             subject_key=payload.subject_key,
             duration_minutes=payload.duration_minutes,
@@ -348,9 +528,11 @@ def create_extra_study(payload: ManualStudyEntryIn):
             description=payload.description,
             notes=payload.notes,
         )
+        _save_idempotency(conn, "/extra-study", idempotency_key, created)
+        return created
 
 
-@app.put("/api/extra-study/{entry_id}")
+@protected.put("/extra-study/{entry_id}")
 def edit_extra_study(entry_id: int, payload: ManualStudyEntryUpdate):
     with db_session() as conn:
         try:
@@ -361,7 +543,7 @@ def edit_extra_study(entry_id: int, payload: ManualStudyEntryUpdate):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.delete("/api/extra-study/{entry_id}")
+@protected.delete("/extra-study/{entry_id}")
 def remove_extra_study(entry_id: int):
     with db_session() as conn:
         try:
@@ -371,7 +553,7 @@ def remove_extra_study(entry_id: int):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/api/deep-learning/videos")
+@protected.get("/deep-learning/videos")
 def list_dl_videos():
     with db_session() as conn:
         rows = conn.execute(
@@ -387,27 +569,39 @@ def list_dl_videos():
         }
 
 
-@app.post("/api/deep-learning/videos")
-def add_dl_video_entry(payload: DlCourseEntryIn):
+@protected.post("/deep-learning/videos")
+def add_dl_video_entry(
+    payload: DlCourseEntryIn,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
     with db_session() as conn:
+        cached = _check_idempotency(conn, "/deep-learning/videos", idempotency_key)
+        if cached is not None:
+            return cached
         settings = get_settings_row(conn)
         today_str = local_today_str(settings["timezone"] or "Asia/Kolkata")
         comp_date = payload.completion_date or today_str
         now_iso = utc_now_iso()
-        cur = conn.execute(
+        row = conn.execute(
             """
             INSERT INTO dl_course_progress (video_number, video_title, completion_date, notes, created_at)
             VALUES (?, ?, ?, ?, ?)
+            RETURNING *
             """,
-            (payload.video_number, payload.video_title.strip(), comp_date, payload.notes.strip(), now_iso),
-        )
-        row = conn.execute(
-            "SELECT * FROM dl_course_progress WHERE id = ?", (cur.lastrowid,)
+            (
+                payload.video_number,
+                payload.video_title.strip(),
+                comp_date,
+                payload.notes.strip(),
+                now_iso,
+            ),
         ).fetchone()
-        return dict(row)
+        created = dict(row)
+        _save_idempotency(conn, "/deep-learning/videos", idempotency_key, created)
+        return created
 
 
-@app.delete("/api/deep-learning/videos/{entry_id}")
+@protected.delete("/deep-learning/videos/{entry_id}")
 def delete_dl_video_entry(entry_id: int):
     with db_session() as conn:
         res = conn.execute("DELETE FROM dl_course_progress WHERE id = ?", (entry_id,))
@@ -416,7 +610,7 @@ def delete_dl_video_entry(entry_id: int):
         return {"deleted": True}
 
 
-@app.get("/api/coins")
+@protected.get("/coins")
 def get_coins():
     with db_session() as conn:
         settings = get_settings_row(conn)
@@ -426,7 +620,7 @@ def get_coins():
         return compute_coin_summary(conn, committed["total_by_date"], today_str)
 
 
-@app.get("/api/heatmap")
+@protected.get("/heatmap")
 def get_heatmap(year: Optional[int] = Query(default=None)):
     with db_session() as conn:
         settings = get_settings_row(conn)
@@ -445,7 +639,7 @@ def get_heatmap(year: Optional[int] = Query(default=None)):
         )
 
 
-@app.get("/api/personal-best")
+@protected.get("/personal-best")
 def get_personal_best():
     with db_session() as conn:
         settings = get_settings_row(conn)
@@ -485,7 +679,7 @@ def get_personal_best():
         }
 
 
-@app.get("/api/journal")
+@protected.get("/journal")
 def get_journal(
     q: Optional[str] = Query(default=None),
     date: Optional[str] = Query(default=None),
@@ -495,14 +689,22 @@ def get_journal(
         return {"entries": list_journal_entries(conn, search_q=q, date_filter=date)}
 
 
-@app.post("/api/journal")
-def add_journal(payload: JournalEntryIn):
+@protected.post("/journal")
+def add_journal(
+    payload: JournalEntryIn,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
     with db_session() as conn:
+        cached = _check_idempotency(conn, "/journal", idempotency_key)
+        if cached is not None:
+            return cached
         ensure_day_initialized(conn)
-        return create_journal_entry(conn, payload.model_dump())
+        created = create_journal_entry(conn, payload.model_dump())
+        _save_idempotency(conn, "/journal", idempotency_key, created)
+        return created
 
 
-@app.put("/api/journal/{entry_id}")
+@protected.put("/journal/{entry_id}")
 def edit_journal(entry_id: int, payload: JournalEntryUpdate):
     with db_session() as conn:
         try:
@@ -513,7 +715,7 @@ def edit_journal(entry_id: int, payload: JournalEntryUpdate):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.delete("/api/journal/{entry_id}")
+@protected.delete("/journal/{entry_id}")
 def remove_journal(entry_id: int):
     with db_session() as conn:
         try:
@@ -523,7 +725,7 @@ def remove_journal(entry_id: int):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/api/analytics")
+@protected.get("/analytics")
 def get_analytics(
     range_type: Literal["today", "7d", "30d", "all", "custom"] = Query(default="all"),
     start_date: Optional[str] = Query(default=None),
@@ -540,13 +742,13 @@ def get_analytics(
         )
 
 
-@app.get("/api/history")
+@protected.get("/history")
 def list_history():
     with db_session() as conn:
         return {"days": get_history_list(conn)}
 
 
-def _serialize_settings(conn):
+def _serialize_settings(conn: DBConnection):
     settings = get_settings_row(conn)
     subjects = conn.execute(
         "SELECT * FROM subjects ORDER BY sort_order ASC"
@@ -588,13 +790,13 @@ def _serialize_settings(conn):
     }
 
 
-@app.get("/api/settings")
+@protected.get("/settings")
 def get_settings():
     with db_session() as conn:
         return _serialize_settings(conn)
 
 
-@app.put("/api/settings")
+@protected.put("/settings")
 def update_settings(payload: SettingsUpdate):
     with db_session() as conn:
         updates = payload.model_dump(exclude_unset=True)
@@ -660,36 +862,97 @@ def update_settings(payload: SettingsUpdate):
                         (name, idx),
                     )
 
+        settings = get_settings_row(conn)
+        sync_semester_periods(conn, settings["start_date"], settings["semester_start_date"])
         sync_today_tasks_with_settings(conn)
         return _serialize_settings(conn)
 
 
-@app.get("/api/backups")
+@protected.get("/backups")
 def get_backups():
     with db_session() as conn:
         return list_db_backups(conn)
 
 
-@app.post("/api/backups")
+@protected.post("/backups")
 def create_backup():
     with db_session() as conn:
         return create_db_backup(conn, backup_type="manual")
 
 
-@app.post("/api/backups/restore")
+@protected.get("/backups/{filename}/download")
+def download_backup(filename: str):
+    with db_session() as conn:
+        try:
+            clean_name, media_type, content = get_backup_download_bytes(conn, filename)
+            return Response(
+                content=content,
+                media_type=media_type,
+                headers={"Content-Disposition": f'attachment; filename="{clean_name}"'},
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@protected.post("/backups/restore")
 def restore_backup(payload: BackupRestoreRequest):
     if payload.confirmation.strip() != "RESTORE":
         raise HTTPException(
             status_code=400,
             detail="Confirmation text must exactly match 'RESTORE'",
         )
-    try:
-        return restore_db_backup(payload.filename)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    with db_session() as conn:
+        try:
+            return restore_db_backup(conn, payload.filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/api/export")
+@protected.get("/files")
+def list_files():
+    with db_session() as conn:
+        return {"files": list_owner_files(conn)}
+
+
+@protected.post("/files")
+async def upload_file(
+    file: UploadFile = File(...),
+    category: str = Form(default="attachment"),
+    notes: str = Form(default=""),
+):
+    data = await file.read()
+    with db_session() as conn:
+        return upload_owner_file(
+            conn,
+            filename=file.filename or "upload",
+            content_type=file.content_type or "application/octet-stream",
+            data=data,
+            category=category,
+            notes=notes,
+        )
+
+
+@protected.get("/files/{file_id}")
+def download_file(file_id: int):
+    with db_session() as conn:
+        meta, data = download_owner_file(conn, file_id)
+        return Response(
+            content=data,
+            media_type=meta["content_type"],
+            headers={
+                "Content-Disposition": f'attachment; filename="{meta["original_filename"]}"'
+            },
+        )
+
+
+@protected.delete("/files/{file_id}")
+def delete_file(file_id: int):
+    with db_session() as conn:
+        delete_owner_file(conn, file_id)
+        return {"deleted": True}
+
+
+@protected.get("/export")
 def export_data(
     format: Literal["json", "csv", "coins_csv", "journal_json", "analytics_json"] = Query(default="json")
 ):
@@ -702,7 +965,7 @@ def export_data(
         )
 
 
-@app.post("/api/reset")
+@protected.post("/reset")
 def reset_all_data(payload: ResetDataRequest):
     if payload.confirmation.strip() != "RESET":
         raise HTTPException(
@@ -712,6 +975,7 @@ def reset_all_data(payload: ResetDataRequest):
     with db_session() as conn:
         conn.executescript(
             """
+            DELETE FROM coin_transactions;
             DELETE FROM study_journal_entries;
             DELETE FROM manual_study_entries;
             DELETE FROM study_sessions;
@@ -722,6 +986,7 @@ def reset_all_data(payload: ResetDataRequest):
             DELETE FROM daily_summaries;
             DELETE FROM dl_course_progress;
             DELETE FROM timer_state;
+            DELETE FROM semester_periods;
             DELETE FROM subjects;
             DELETE FROM revision_topics;
             DELETE FROM settings;
@@ -730,3 +995,6 @@ def reset_all_data(payload: ResetDataRequest):
         seed_defaults(conn)
         ensure_day_initialized(conn)
         return {"reset": True}
+
+
+app.include_router(protected)

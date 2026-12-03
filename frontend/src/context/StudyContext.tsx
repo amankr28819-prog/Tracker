@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, flushOfflineQueue, OfflineQueuedError, subscribeSyncState } from "../api";
 import type {
   DailyTask,
   DayPayload,
   DsaDetails,
   SettingsPayload,
+  SyncStatusState,
   ThemeMode,
   TimerConflictResponse,
   TimerState,
@@ -36,6 +37,11 @@ interface StudyContextValue {
   settings: SettingsPayload | null;
   loading: boolean;
   error: string | null;
+  syncState: SyncStatusState;
+  isOnline: boolean;
+  syncConflictNotice: string | null;
+  dismissSyncConflict: () => void;
+  syncNow: () => Promise<void>;
   nowMs: number;
   liveChecklistSeconds: number;
   liveStopwatchSeconds: number;
@@ -76,6 +82,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [syncState, setSyncState] = useState<SyncStatusState>({
+    status: typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "idle",
+    queuedCount: 0,
+    lastSavedAt: null,
+  });
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [syncConflictNotice, setSyncConflictNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [focusTimerKey, setFocusTimerKey] = useState<string | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
@@ -130,6 +145,55 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     refreshAll();
   }, [refreshAll, applyThemeClass]);
+
+  const syncNow = useCallback(async () => {
+    const res = await flushOfflineQueue();
+    if (res.conflicts.length > 0) {
+      setSyncConflictNotice(
+        `Some offline changes conflicted with newer cloud data: ${res.conflicts.join("; ")}`
+      );
+    }
+    await refreshAll();
+  }, [refreshAll]);
+
+  // Subscribe to API save/sync status + auto-sync when connection returns or tab wakes
+  useEffect(() => {
+    const unsub = subscribeSyncState(setSyncState);
+
+    const handleOnline = async () => {
+      setIsOnline(true);
+      await syncNow();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        flushOfflineQueue().then(() => refreshDay()).catch(() => {});
+      }
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    // Periodic cross-device sync (every 60s when visible & online)
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        refreshDay().catch(() => {});
+      }
+    }, 60000);
+
+    return () => {
+      unsub();
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.clearInterval(pollId);
+    };
+  }, [refreshDay, syncNow]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -192,8 +256,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateTask = useCallback(
     async (taskId: number, payload: { status?: "pending" | "completed"; notes?: string }) => {
-      await api.updateTask(taskId, payload);
-      await refreshDay();
+      try {
+        await api.updateTask(taskId, payload);
+        await refreshDay();
+      } catch (err) {
+        if (err instanceof OfflineQueuedError) {
+          return;
+        }
+        throw err;
+      }
     },
     [refreshDay]
   );
@@ -214,16 +285,23 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       taskId: number,
       payload: Partial<Omit<DsaDetails, "id" | "task_id" | "date" | "is_revision">>
     ) => {
-      const updatedQ = await api.updateDsaQuestion(taskId, payload);
-      setDayData((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          tasks: prev.tasks.map((t) =>
-            t.id === taskId ? { ...t, dsa_details: updatedQ } : t
-          ),
-        };
-      });
+      try {
+        const updatedQ = await api.updateDsaQuestion(taskId, payload);
+        setDayData((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            tasks: prev.tasks.map((t) =>
+              t.id === taskId ? { ...t, dsa_details: updatedQ } : t
+            ),
+          };
+        });
+      } catch (err) {
+        if (err instanceof OfflineQueuedError) {
+          return;
+        }
+        throw err;
+      }
     },
     []
   );
@@ -364,6 +442,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         settings,
         loading,
         error,
+        syncState,
+        isOnline,
+        syncConflictNotice,
+        dismissSyncConflict: () => setSyncConflictNotice(null),
+        syncNow,
         nowMs,
         liveChecklistSeconds,
         liveStopwatchSeconds,

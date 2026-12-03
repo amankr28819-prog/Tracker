@@ -1,16 +1,109 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from .database import get_backup_dir, get_db_path
+from .config import get_config
+from .database import DBConnection, get_backup_dir, get_db_path
 from .time_utils import DEFAULT_START_DATE, local_today_str, utc_now, utc_now_iso
 
 
+_SNAPSHOT_TABLES = [
+    "settings",
+    "semester_periods",
+    "subjects",
+    "revision_topics",
+    "daily_summaries",
+    "daily_tasks",
+    "dsa_questions",
+    "dsa_revision_history",
+    "backlog_items",
+    "timer_state",
+    "study_sessions",
+    "dl_course_progress",
+    "manual_study_entries",
+    "study_journal_entries",
+    "coin_transactions",
+    "uploaded_files",
+    "schema_migrations",
+]
+
+_SERIAL_TABLES = [
+    "semester_periods",
+    "revision_topics",
+    "daily_tasks",
+    "dsa_questions",
+    "dsa_revision_history",
+    "backlog_items",
+    "study_sessions",
+    "dl_course_progress",
+    "manual_study_entries",
+    "study_journal_entries",
+    "coin_transactions",
+    "uploaded_files",
+]
+
+
+def sync_coin_transactions(
+    conn: DBConnection,
+    committed_by_date: dict[str, int],
+    event_date: str,
+    reason: str,
+    reference_type: str = "",
+    reference_id: str = "",
+) -> None:
+    """Append an auditable coin transaction whenever eligible minutes or coin balance change."""
+    total_eligible_minutes = sum(max(0, sec) for sec in committed_by_date.values()) // 60
+    new_balance = total_eligible_minutes // 60
+
+    last_row = conn.execute(
+        "SELECT balance_after, eligible_minutes_after FROM coin_transactions ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    prev_balance = int(last_row["balance_after"]) if last_row else 0
+    prev_minutes = int(last_row["eligible_minutes_after"]) if last_row else 0
+
+    delta_coins = new_balance - prev_balance
+    delta_minutes = total_eligible_minutes - prev_minutes
+    if last_row and delta_coins == 0 and delta_minutes == 0:
+        return
+    if not last_row and total_eligible_minutes == 0:
+        return
+
+    conn.execute(
+        """
+        INSERT INTO coin_transactions (
+            event_date, delta_coins, balance_after, delta_minutes,
+            eligible_minutes_after, reason, reference_type, reference_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            event_date,
+            delta_coins,
+            new_balance,
+            delta_minutes,
+            total_eligible_minutes,
+            reason[:240],
+            reference_type,
+            str(reference_id),
+            utc_now_iso(),
+        ),
+    )
+
+
+def list_coin_transactions(conn: DBConnection, limit: int = 100) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM coin_transactions ORDER BY id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def compute_coin_summary(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     committed_by_date: dict[str, int],
     today_str: str,
 ) -> dict[str, Any]:
@@ -69,11 +162,12 @@ def compute_coin_summary(
         "minutes_per_coin": 60,
         "coins_by_date": coins_by_date,
         "date_progress": list(reversed(date_progress)),
+        "transactions": list_coin_transactions(conn),
     }
 
 
 def compute_daily_scores(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     by_date_seconds: dict[str, int],
     today_str: str,
     score_min_minutes: int,
@@ -162,7 +256,7 @@ def compute_daily_scores(
 
 
 def compute_consistency_and_streaks(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     by_date_seconds: dict[str, int],
     today_str: str,
     start_str: str,
@@ -295,7 +389,7 @@ def compute_consistency_and_streaks(
 
 
 def compute_personal_bests(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     by_date_seconds: dict[str, int],
     scores_data: dict[str, Any],
     consistency_data: dict[str, Any],
@@ -406,7 +500,7 @@ def compute_personal_bests(
 
 
 def get_heatmap_payload(
-    conn: sqlite3.Connection,
+    conn: DBConnection,
     by_date_seconds: dict[str, int],
     coin_data: dict[str, Any],
     year: int | None,
@@ -456,7 +550,7 @@ def get_heatmap_payload(
             intensity = 1
         elif mins < 180:
             intensity = 2
-        elif mins < 360:
+        elif mins < 405:
             intensity = 3
         else:
             intensity = 4
@@ -493,62 +587,127 @@ def get_heatmap_payload(
     }
 
 
-def create_db_backup(conn: sqlite3.Connection, backup_type: str = "manual") -> dict[str, Any]:
-    backup_dir = get_backup_dir()
-    backup_dir.mkdir(parents=True, exist_ok=True)
+def _export_snapshot_json(conn: DBConnection) -> tuple[str, str]:
+    tables: dict[str, list[dict[str, Any]]] = {}
+    for table in _SNAPSHOT_TABLES:
+        rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+        tables[table] = [dict(r) for r in rows]
+    payload = {
+        "schema_version": 2,
+        "created_at": utc_now_iso(),
+        "tables": tables,
+    }
+    raw_json = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    checksum = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+    return raw_json, checksum
+
+
+def create_db_backup(conn: DBConnection, backup_type: str = "manual") -> dict[str, Any]:
     ts = utc_now().strftime("%Y%m%d_%H%M%S_%f")
-    filename = f"tracker_backup_{ts}_{backup_type}.db"
-    dest_path = backup_dir / filename
-
-    # Commit any pending writes on conn before taking an online SQLite backup
-    conn.commit()
-    src_conn = sqlite3.connect(str(get_db_path()), timeout=30.0)
-    dest_conn = sqlite3.connect(str(dest_path))
-    try:
-        src_conn.backup(dest_conn)
-    finally:
-        dest_conn.close()
-        src_conn.close()
-
-    size_bytes = dest_path.stat().st_size
     now_iso = utc_now_iso()
-    conn.execute(
-        """
-        INSERT OR IGNORE INTO backup_records (filename, backup_type, size_bytes, created_at)
-        VALUES (?, ?, ?, ?)
-        """,
-        (filename, backup_type, size_bytes, now_iso),
-    )
+    cfg = get_config()
 
-    # Keep at most 15 automatic backups to stay tidy
+    if conn.is_postgres:
+        filename = f"tracker_pg_backup_{ts}_{backup_type}.json"
+        raw_json, checksum = _export_snapshot_json(conn)
+        data_bytes = raw_json.encode("utf-8")
+        size_bytes = len(data_bytes)
+        provider = "postgres"
+
+        if cfg.s3_configured:
+            import boto3
+
+            kwargs: dict[str, Any] = {
+                "aws_access_key_id": cfg.s3_access_key_id,
+                "aws_secret_access_key": cfg.s3_secret_access_key,
+                "region_name": cfg.s3_region,
+            }
+            if cfg.s3_endpoint_url:
+                kwargs["endpoint_url"] = cfg.s3_endpoint_url
+            boto3.client("s3", **kwargs).put_object(
+                Bucket=cfg.s3_bucket,
+                Key=f"{cfg.s3_prefix}/backups/{filename}",
+                Body=data_bytes,
+                ContentType="application/json",
+            )
+            provider = "postgres+s3"
+
+        conn.execute(
+            """
+            INSERT INTO backup_records (
+                filename, backup_type, size_bytes, storage_provider, checksum_sha256, payload_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            (filename, backup_type, size_bytes, provider, checksum, raw_json, now_iso),
+        )
+        location_label = "PostgreSQL + Cloud Storage" if cfg.s3_configured else "PostgreSQL (Managed Cloud)"
+    else:
+        backup_dir = get_backup_dir()
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"tracker_backup_{ts}_{backup_type}.db"
+        dest_path = backup_dir / filename
+
+        # Commit any pending writes on conn before taking an online SQLite backup
+        conn.commit()
+        src_conn = sqlite3.connect(str(get_db_path()), timeout=30.0)
+        dest_conn = sqlite3.connect(str(dest_path))
+        try:
+            src_conn.backup(dest_conn)
+        finally:
+            dest_conn.close()
+            src_conn.close()
+
+        raw_bytes = dest_path.read_bytes()
+        size_bytes = len(raw_bytes)
+        checksum = hashlib.sha256(raw_bytes).hexdigest()
+        provider = "local"
+        conn.execute(
+            """
+            INSERT INTO backup_records (
+                filename, backup_type, size_bytes, storage_provider, checksum_sha256, payload_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, NULL, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            (filename, backup_type, size_bytes, provider, checksum, now_iso),
+        )
+        location_label = str(backup_dir)
+
+    # Keep at most 15 automatic backups to stay tidy across both SQLite and PostgreSQL
     if backup_type == "auto":
-        old_autos = conn.execute(
-            "SELECT id, filename FROM backup_records WHERE backup_type = 'auto' ORDER BY created_at DESC LIMIT -1 OFFSET 15"
+        auto_rows = conn.execute(
+            "SELECT id, filename FROM backup_records WHERE backup_type = 'auto' ORDER BY created_at DESC"
         ).fetchall()
-        for row in old_autos:
-            p = backup_dir / row["filename"]
-            if p.exists():
-                p.unlink(missing_ok=True)
+        for row in auto_rows[15:]:
+            if not conn.is_postgres:
+                p = get_backup_dir() / row["filename"]
+                if p.exists():
+                    p.unlink(missing_ok=True)
             conn.execute("DELETE FROM backup_records WHERE id = ?", (row["id"],))
 
     return {
         "filename": filename,
         "backup_type": backup_type,
         "size_bytes": size_bytes,
+        "storage_provider": provider,
+        "checksum_sha256": checksum,
         "created_at": now_iso,
-        "backup_dir": str(backup_dir),
+        "backup_dir": location_label,
     }
 
 
-def ensure_daily_auto_backup(conn: sqlite3.Connection, tz_name: str) -> None:
+def ensure_daily_auto_backup(conn: DBConnection, tz_name: str) -> None:
     today_str = local_today_str(tz_name)
-    prefix = f"tracker_backup_{today_str.replace('-', '')}_"
+    prefix = (
+        f"tracker_pg_backup_{today_str.replace('-', '')}_"
+        if conn.is_postgres
+        else f"tracker_backup_{today_str.replace('-', '')}_"
+    )
     existing = conn.execute(
         "SELECT 1 FROM backup_records WHERE backup_type = 'auto' AND filename LIKE ?",
         (f"{prefix}%",),
     ).fetchone()
     if not existing:
-        # Check if an auto backup exists created on today's local date
         rows = conn.execute(
             "SELECT created_at FROM backup_records WHERE backup_type = 'auto' ORDER BY id DESC LIMIT 1"
         ).fetchone()
@@ -557,45 +716,150 @@ def ensure_daily_auto_backup(conn: sqlite3.Connection, tz_name: str) -> None:
         create_db_backup(conn, backup_type="auto")
 
 
-def list_db_backups(conn: sqlite3.Connection) -> dict[str, Any]:
-    backup_dir = get_backup_dir()
+def list_db_backups(conn: DBConnection) -> dict[str, Any]:
     rows = conn.execute(
-        "SELECT * FROM backup_records ORDER BY created_at DESC"
+        """
+        SELECT id, filename, backup_type, size_bytes, storage_provider, checksum_sha256, created_at
+        FROM backup_records
+        ORDER BY created_at DESC
+        """
     ).fetchall()
     items = []
-    for r in rows:
-        p = backup_dir / r["filename"]
-        if p.exists():
+    if conn.is_postgres:
+        for r in rows:
             items.append(
                 {
                     "id": int(r["id"]),
                     "filename": r["filename"],
                     "backup_type": r["backup_type"],
                     "size_bytes": int(r["size_bytes"]),
+                    "storage_provider": r["storage_provider"] or "postgres",
+                    "checksum_sha256": r["checksum_sha256"] or "",
                     "created_at": r["created_at"],
                 }
             )
+        location_label = "PostgreSQL Cloud Snapshots"
+    else:
+        backup_dir = get_backup_dir()
+        for r in rows:
+            p = backup_dir / r["filename"]
+            if p.exists():
+                items.append(
+                    {
+                        "id": int(r["id"]),
+                        "filename": r["filename"],
+                        "backup_type": r["backup_type"],
+                        "size_bytes": int(r["size_bytes"]),
+                        "storage_provider": r["storage_provider"] or "local",
+                        "checksum_sha256": r["checksum_sha256"] or "",
+                        "created_at": r["created_at"],
+                    }
+                )
+        location_label = str(backup_dir)
+
     return {
-        "backup_dir": str(backup_dir),
+        "backup_dir": location_label,
         "backups": items,
     }
 
 
-def restore_db_backup(filename: str) -> dict[str, Any]:
+def get_backup_download_bytes(conn: DBConnection, filename: str) -> tuple[str, str, bytes]:
+    clean_name = Path(filename).name
+    row = conn.execute(
+        "SELECT filename, checksum_sha256, payload_json FROM backup_records WHERE filename = ?",
+        (clean_name,),
+    ).fetchone()
+    if conn.is_postgres:
+        if not row or not row["payload_json"]:
+            raise ValueError("Backup snapshot not found")
+        raw = row["payload_json"].encode("utf-8")
+        if row["checksum_sha256"] and hashlib.sha256(raw).hexdigest() != row["checksum_sha256"]:
+            raise ValueError("Backup checksum verification failed")
+        return clean_name, "application/json", raw
+
+    path = (get_backup_dir() / clean_name).resolve()
+    if not path.exists() or path.parent != get_backup_dir().resolve():
+        raise ValueError("Backup file not found")
+    raw = path.read_bytes()
+    if row and row["checksum_sha256"] and hashlib.sha256(raw).hexdigest() != row["checksum_sha256"]:
+        raise ValueError("Backup checksum verification failed")
+    return clean_name, "application/octet-stream", raw
+
+
+def _restore_postgres_snapshot(conn: DBConnection, filename: str) -> dict[str, Any]:
+    clean_name = Path(filename).name
+    row = conn.execute(
+        "SELECT filename, checksum_sha256, payload_json FROM backup_records WHERE filename = ?",
+        (clean_name,),
+    ).fetchone()
+    if not row or not row["payload_json"]:
+        raise ValueError("Backup snapshot not found")
+
+    raw_json = row["payload_json"]
+    if row["checksum_sha256"]:
+        actual_hash = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+        if actual_hash != row["checksum_sha256"]:
+            raise ValueError("Backup integrity check failed (checksum mismatch)")
+
+    snapshot = json.loads(raw_json)
+    tables = snapshot.get("tables")
+    if not isinstance(tables, dict):
+        raise ValueError("Invalid backup snapshot format")
+
+    # Safety pre-restore snapshot before modifying live tables
+    create_db_backup(conn, backup_type="pre_restore")
+
+    # Clear target tables in reverse dependency order, preserving owner_accounts, auth_sessions & backup_records
+    for table in reversed(_SNAPSHOT_TABLES):
+        conn.execute(f"DELETE FROM {table}")
+
+    for table in _SNAPSHOT_TABLES:
+        rows = tables.get(table, [])
+        if not rows:
+            continue
+        cols = list(rows[0].keys())
+        col_list = ", ".join(cols)
+        placeholders = ", ".join("?" for _ in cols)
+        sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+        for r in rows:
+            conn.execute(sql, tuple(r[c] for c in cols))
+
+    for table in _SERIAL_TABLES:
+        conn.execute(
+            f"""
+            SELECT setval(
+                pg_get_serial_sequence('{table}', 'id'),
+                COALESCE((SELECT MAX(id) FROM {table}), 1),
+                (SELECT MAX(id) IS NOT NULL FROM {table})
+            )
+            """
+        )
+
+    return {"restored": True, "filename": clean_name}
+
+
+def restore_db_backup(conn: DBConnection, filename: str) -> dict[str, Any]:
+    if conn.is_postgres:
+        return _restore_postgres_snapshot(conn, filename)
+
     backup_dir = get_backup_dir()
     src_path = (backup_dir / Path(filename).name).resolve()
     if not src_path.exists() or src_path.parent != backup_dir.resolve():
         raise ValueError("Backup file not found")
 
+    rec = conn.execute(
+        "SELECT checksum_sha256 FROM backup_records WHERE filename = ?",
+        (src_path.name,),
+    ).fetchone()
+    if rec and rec["checksum_sha256"]:
+        actual_hash = hashlib.sha256(src_path.read_bytes()).hexdigest()
+        if actual_hash != rec["checksum_sha256"]:
+            raise ValueError("Backup integrity check failed (checksum mismatch)")
+
     db_path = get_db_path()
     # Create safety pre-restore backup first
-    live_conn = sqlite3.connect(str(db_path), timeout=30.0)
-    try:
-        live_conn.row_factory = sqlite3.Row
-        create_db_backup(live_conn, backup_type="pre_restore")
-        live_conn.commit()
-    finally:
-        live_conn.close()
+    create_db_backup(conn, backup_type="pre_restore")
+    conn.commit()
 
     # Restore from chosen backup
     src_conn = sqlite3.connect(str(src_path))
