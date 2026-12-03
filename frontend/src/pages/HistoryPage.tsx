@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Circle, ExternalLink, History as HistoryIcon } from "lucide-react";
 import { api } from "../api";
+import { EmptyState, PageHeader, PageSkeleton } from "../components/ui/Feedback";
+import { EmptyEntriesIllustration } from "../components/ui/Illustrations";
+import { SubjectIconBadge, getSubjectMeta } from "../components/ui/SubjectMeta";
 import type { DayPayload, HistoryDaySummary } from "../types";
 import {
   formatDisplayDate,
@@ -8,15 +11,6 @@ import {
   formatMinutesAsHours,
   formatWeekday,
 } from "../utils/time";
-
-const SUBJECT_NAMES: Record<string, string> = {
-  dsa: "DSA",
-  deep_learning: "Deep Learning",
-  advanced_ml: "Advanced ML",
-  sql: "SQL",
-  english: "English Speaking",
-  other: "Other",
-};
 
 export const HistoryPage: React.FC = () => {
   const [days, setDays] = useState<HistoryDaySummary[]>([]);
@@ -56,28 +50,29 @@ export const HistoryPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-[var(--border-subtle)] pb-4">
-        <h1 className="text-xl font-semibold text-[var(--text-primary)]">History</h1>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Complete immutable daily records including checklist, stopwatch, and manual extra study entries.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Daily Ledger Archive"
+        icon={
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+            <HistoryIcon className="h-5 w-5" />
+          </div>
+        }
+        title="History"
+        description="Complete immutable daily records including checklist, stopwatch, and manual extra study entries."
+      />
 
       {loading ? (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
-          Loading history...
-        </div>
+        <PageSkeleton cards={3} />
       ) : days.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center">
-          <HistoryIcon className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
-          <div className="mt-2 text-sm font-medium text-[var(--text-primary)]">
-            No history recorded yet
-          </div>
-        </div>
+        <EmptyState
+          illustration={<EmptyEntriesIllustration className="h-20 w-24" />}
+          title="No history recorded yet"
+          description="Your daily study logs, tasks, and reflections will appear here once recorded."
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
           {/* Date list */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)] lg:col-span-1 self-start">
+          <div className="tracker-card self-start divide-y divide-[var(--border-subtle)] overflow-hidden lg:col-span-1">
             {days.map((d) => {
               const active = selectedDate === d.date;
               return (
@@ -85,10 +80,10 @@ export const HistoryPage: React.FC = () => {
                   key={d.date}
                   type="button"
                   onClick={() => setSelectedDate(d.date)}
-                  className={`flex w-full items-center justify-between px-4 py-3 text-left transition ${
+                  className={`flex w-full items-center justify-between px-4 py-3.5 text-left transition ${
                     active
-                      ? "bg-[var(--bg-subtle)] shadow-[inset_2px_0_0_0_#6366f1]"
-                      : "hover:bg-[var(--bg-hover)]"
+                      ? "bg-indigo-500/[0.07] shadow-[inset_3px_0_0_0_#6366f1]"
+                      : "hover:bg-[var(--bg-hover)]/60"
                   }`}
                 >
                   <div>
@@ -116,26 +111,24 @@ export const HistoryPage: React.FC = () => {
           {/* Detail panel */}
           <div className="lg:col-span-2">
             {detailLoading || !detail ? (
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
-                Loading day details...
-              </div>
+              <PageSkeleton cards={2} />
             ) : (
               <div className="space-y-4">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+                <div className="tracker-card p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="text-xs text-[var(--text-muted)]">
+                      <div className="text-xs font-medium text-[var(--text-muted)]">
                         {formatWeekday(detail.date)}
                       </div>
-                      <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+                      <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
                         {formatDisplayDate(detail.date)}
                       </h2>
                     </div>
-                    <div className="text-right">
+                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-3.5 py-2 text-right">
                       <div className="font-mono-tabular text-lg font-semibold text-[var(--text-primary)]">
                         {formatDurationShort(detail.studied_seconds)}
                       </div>
-                      <div className="text-xs text-[var(--text-muted)]">
+                      <div className="text-[11px] text-[var(--text-muted)]">
                         Target: {formatMinutesAsHours(detail.daily_target_minutes)} (
                         {detail.progress_percent}%)
                       </div>
@@ -166,18 +159,28 @@ export const HistoryPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
-                    {Object.entries(SUBJECT_NAMES).map(([skey, label]) => (
-                      <div
-                        key={skey}
-                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5"
-                      >
-                        <div className="text-[10px] text-[var(--text-muted)]">{label}</div>
-                        <div className="mt-0.5 font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
-                          {formatDurationShort(detail.subject_seconds[skey] || 0)}
-                        </div>
-                      </div>
-                    ))}
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                    {(["dsa", "deep_learning", "advanced_ml", "sql", "english", "other"] as const).map(
+                      (skey) => {
+                        const sMeta = getSubjectMeta(skey);
+                        return (
+                          <div
+                            key={skey}
+                            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-2.5"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <SubjectIconBadge subjectKey={skey} size="sm" />
+                              <span className="truncate text-[10px] font-medium text-[var(--text-muted)]">
+                                {sMeta.label}
+                              </span>
+                            </div>
+                            <div className="font-mono-tabular mt-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                              {formatDurationShort(detail.subject_seconds[skey] || 0)}
+                            </div>
+                          </div>
+                        );
+                      }
+                    )}
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-4 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-secondary)]">
@@ -216,7 +219,7 @@ export const HistoryPage: React.FC = () => {
 
                 {/* Extra Study Entries for that date */}
                 {detail.extra_entries.length > 0 && (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2.5">
+                  <div className="tracker-card p-5 space-y-2.5">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       Manual Extra Study Entries
                     </h3>
@@ -224,13 +227,13 @@ export const HistoryPage: React.FC = () => {
                       {detail.extra_entries.map((entry) => (
                         <div
                           key={entry.id}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs first:pt-0 last:pb-0"
                         >
                           <div>
-                            <span className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
+                            <span className="rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
                               {entry.subject_name}
                             </span>{" "}
-                            <span className="font-medium text-[var(--text-primary)]">
+                            <span className="ml-1 font-medium text-[var(--text-primary)]">
                               {entry.description || "Extra study"}
                             </span>
                             {entry.notes && (
@@ -250,7 +253,7 @@ export const HistoryPage: React.FC = () => {
 
                 {/* Tasks & DSA Questions for that date */}
                 {detail.tasks.length > 0 && (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+                  <div className="tracker-card p-5 space-y-3">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       Tasks &amp; Questions
                     </h3>
@@ -268,12 +271,12 @@ export const HistoryPage: React.FC = () => {
                                 {task.title}
                               </span>
                               {task.dsa_details?.question_name && (
-                                <span className="text-xs text-indigo-500">
+                                <span className="text-xs font-medium text-indigo-500">
                                   — {task.dsa_details.question_name}
                                 </span>
                               )}
                               {task.dsa_details?.difficulty && (
-                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                                <span className="rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
                                   {task.dsa_details.difficulty}
                                 </span>
                               )}
@@ -309,7 +312,7 @@ export const HistoryPage: React.FC = () => {
 
                 {/* Backlog created from that day */}
                 {detail.backlog_created_from_day.length > 0 && (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2">
+                  <div className="tracker-card p-5 space-y-2">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       Backlog Created From This Day
                     </h3>
@@ -333,7 +336,7 @@ export const HistoryPage: React.FC = () => {
 
                 {/* Linked Journal Entries */}
                 {detail.journal_entries.length > 0 && (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2.5">
+                  <div className="tracker-card p-5 space-y-2.5">
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                       Study Journal Reflection
                     </h3>
@@ -375,11 +378,11 @@ export const HistoryPage: React.FC = () => {
                 )}
 
                 {/* Day Notes */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+                <div className="tracker-card p-5">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                     Notes
                   </h3>
-                  <p className="mt-2 whitespace-pre-wrap text-xs text-[var(--text-secondary)]">
+                  <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)]">
                     {detail.notes || "No notes recorded for this date."}
                   </p>
                 </div>

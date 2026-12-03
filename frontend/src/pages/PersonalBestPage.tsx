@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Award, Flame, Target } from "lucide-react";
+import { Award, Flame, Target, Trophy } from "lucide-react";
 import { api } from "../api";
+import { PageHeader, PageSkeleton } from "../components/ui/Feedback";
 import type { ConsistencySummary, PersonalBestRecords, ScoreHistoryEntry } from "../types";
 import { formatDisplayDate, formatDurationShort } from "../utils/time";
 
@@ -33,8 +34,18 @@ export const PersonalBestPage: React.FC = () => {
 
   if (loading || !records || !consistency || !scores) {
     return (
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
-        Loading personal records...
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Milestones"
+          icon={
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-500">
+              <Trophy className="h-5 w-5" />
+            </div>
+          }
+          title="Personal Best, Consistency & Study Score"
+          description="All records recalculate automatically whenever study records are added, edited, or deleted."
+        />
+        <PageSkeleton cards={4} />
       </div>
     );
   }
@@ -111,30 +122,31 @@ export const PersonalBestPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-[var(--border-subtle)] pb-4">
-        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-          Personal Best, Consistency &amp; Study Score
-        </h1>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          All records recalculate automatically whenever study records are added, edited, or deleted.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Milestones"
+        icon={
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-500">
+            <Trophy className="h-5 w-5" />
+          </div>
+        }
+        title="Personal Best, Consistency & Study Score"
+        description="All records recalculate automatically whenever study records are added, edited, or deleted."
+      />
 
       {/* Personal Best Grid */}
       <section className="space-y-3">
         <div className="flex items-center gap-2">
           <Award className="h-4 w-4 text-indigo-500" />
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Personal Bests</h2>
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+            Personal Bests
+          </h2>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {cards.map((c) => (
-            <div
-              key={c.title}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
-            >
+            <div key={c.title} className="tracker-card tracker-card-interactive p-4">
               <div className="text-[11px] font-medium text-[var(--text-muted)]">{c.title}</div>
-              <div className="mt-1.5 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
+              <div className="font-mono-tabular mt-2 text-xl font-semibold text-[var(--text-primary)]">
                 {c.value}
               </div>
               <div className="mt-1 text-[11px] text-[var(--text-secondary)]">{c.sub}</div>
@@ -144,11 +156,13 @@ export const PersonalBestPage: React.FC = () => {
       </section>
 
       {/* Weekly Consistency & Streaks */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Flame className="h-4 w-4 text-amber-500" />
+      <section className="tracker-card p-5 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-500">
+            <Flame className="h-4 w-4" />
+          </div>
           <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
               Weekly Consistency &amp; Streaks
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
@@ -157,40 +171,52 @@ export const PersonalBestPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6 text-xs">
-          <div className="rounded-lg bg-[var(--bg-subtle)] p-3">
-            <div className="text-[10px] text-[var(--text-muted)]">Weekly Consistency</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-indigo-500">
+        <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Weekly Consistency
+            </div>
+            <div className="font-mono-tabular mt-1 text-base font-semibold text-indigo-500">
               {consistency.weekly_consistency_percent}%
             </div>
           </div>
-          <div className="rounded-lg bg-[var(--bg-subtle)] p-3">
-            <div className="text-[10px] text-[var(--text-muted)]">Days Meeting Threshold</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Days Meeting Threshold
+            </div>
+            <div className="font-mono-tabular mt-1 text-base font-semibold text-[var(--text-primary)]">
               {consistency.days_meeting_min_this_week} / 7
             </div>
           </div>
-          <div className="rounded-lg bg-[var(--bg-subtle)] p-3">
-            <div className="text-[10px] text-[var(--text-muted)]">Days With Any Study</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Days With Any Study
+            </div>
+            <div className="font-mono-tabular mt-1 text-base font-semibold text-[var(--text-primary)]">
               {consistency.days_studied_this_week} / 7
             </div>
           </div>
-          <div className="rounded-lg bg-[var(--bg-subtle)] p-3">
-            <div className="text-[10px] text-[var(--text-muted)]">Full Target Days</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-emerald-500">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Full Target Days
+            </div>
+            <div className="font-mono-tabular mt-1 text-base font-semibold text-emerald-500">
               {consistency.days_meeting_full_target_this_week} / 7
             </div>
           </div>
-          <div className="rounded-lg bg-[var(--bg-subtle)] p-3">
-            <div className="text-[10px] text-[var(--text-muted)]">Current Streak</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Current Streak
+            </div>
+            <div className="font-mono-tabular mt-1 text-base font-semibold text-[var(--text-primary)]">
               {consistency.current_streak_days} days
             </div>
           </div>
-          <div className="rounded-lg bg-[var(--bg-subtle)] p-3">
-            <div className="text-[10px] text-[var(--text-muted)]">Total Qualifying Days</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
+            <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Total Qualifying Days
+            </div>
+            <div className="font-mono-tabular mt-1 text-base font-semibold text-[var(--text-primary)]">
               {consistency.total_qualifying_days}
             </div>
           </div>
@@ -198,18 +224,20 @@ export const PersonalBestPage: React.FC = () => {
       </section>
 
       {/* Daily Study Score Breakdown & History */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+      <section className="tracker-card p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-2">
-            <Target className="mt-0.5 h-4 w-4 text-indigo-500" />
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-500">
+              <Target className="h-4 w-4" />
+            </div>
             <div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
                 Daily Study Score (0–100)
               </h2>
               <p className="text-xs text-[var(--text-muted)]">{scores.formula}</p>
             </div>
           </div>
-          <div className="flex items-center gap-4 text-xs">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-3 py-1.5 text-xs">
             <div>
               <span className="text-[var(--text-muted)]">Today:</span>{" "}
               <strong className="font-mono-tabular text-indigo-500">{scores.today_score}</strong>
@@ -230,37 +258,37 @@ export const PersonalBestPage: React.FC = () => {
         </div>
 
         {scores.history.length > 0 && (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)]">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                 <tr>
-                  <th className="px-3 py-2">Date</th>
-                  <th className="px-3 py-2">Score</th>
-                  <th className="px-3 py-2">Target (70%)</th>
-                  <th className="px-3 py-2">Tasks (20%)</th>
-                  <th className="px-3 py-2">Consistency (10%)</th>
-                  <th className="px-3 py-2">Actual Time</th>
+                  <th className="px-3 py-2.5">Date</th>
+                  <th className="px-3 py-2.5">Score</th>
+                  <th className="px-3 py-2.5">Target (70%)</th>
+                  <th className="px-3 py-2.5">Tasks (20%)</th>
+                  <th className="px-3 py-2.5">Consistency (10%)</th>
+                  <th className="px-3 py-2.5">Actual Time</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {scores.history.slice(0, 14).map((row) => (
-                  <tr key={row.date}>
-                    <td className="px-3 py-2 font-medium text-[var(--text-primary)]">
+                  <tr key={row.date} className="transition-colors hover:bg-[var(--bg-hover)]/40">
+                    <td className="px-3 py-2.5 font-medium text-[var(--text-primary)]">
                       {formatDisplayDate(row.date)}
                     </td>
-                    <td className="px-3 py-2 font-mono-tabular font-semibold text-indigo-500">
+                    <td className="px-3 py-2.5 font-mono-tabular font-semibold text-indigo-500">
                       {row.score}
                     </td>
-                    <td className="px-3 py-2 font-mono-tabular text-[var(--text-secondary)]">
+                    <td className="px-3 py-2.5 font-mono-tabular text-[var(--text-secondary)]">
                       {row.target_component}%
                     </td>
-                    <td className="px-3 py-2 font-mono-tabular text-[var(--text-secondary)]">
+                    <td className="px-3 py-2.5 font-mono-tabular text-[var(--text-secondary)]">
                       {row.task_component}%
                     </td>
-                    <td className="px-3 py-2 font-mono-tabular text-[var(--text-secondary)]">
+                    <td className="px-3 py-2.5 font-mono-tabular text-[var(--text-secondary)]">
                       {row.consistency_component}%
                     </td>
-                    <td className="px-3 py-2 font-mono-tabular text-[var(--text-muted)]">
+                    <td className="px-3 py-2.5 font-mono-tabular text-[var(--text-muted)]">
                       {formatDurationShort(Math.round(row.actual_minutes * 60))}
                     </td>
                   </tr>

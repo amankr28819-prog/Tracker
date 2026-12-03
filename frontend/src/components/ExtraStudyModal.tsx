@@ -128,7 +128,7 @@ export const ExtraStudyModal: React.FC<ExtraStudyModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+        className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl animate-modal-enter"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">

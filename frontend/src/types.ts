@@ -211,6 +211,7 @@ export interface DayPayload {
   coin_summary: {
     total_coins: number;
     coins_today: number;
+    coins_this_week?: number;
     coins_earned_on_date: number;
     remaining_minutes_toward_next: number;
     total_eligible_minutes: number;

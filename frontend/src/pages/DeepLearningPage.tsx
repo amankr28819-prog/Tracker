@@ -3,6 +3,9 @@ import { Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
 import { SessionChecklistCard } from "../components/SessionChecklistCard";
+import { EmptyState, PageHeader } from "../components/ui/Feedback";
+import { EmptyEntriesIllustration } from "../components/ui/Illustrations";
+import { SubjectIconBadge, getSubjectMeta } from "../components/ui/SubjectMeta";
 import type { DlCourseResponse } from "../types";
 import { formatDisplayDate, formatDurationShort } from "../utils/time";
 
@@ -37,9 +40,11 @@ export const DeepLearningPage: React.FC = () => {
 
   if (!dayData) return null;
 
+  const meta = getSubjectMeta("deep_learning");
   const dlSubject = dayData.subjects.find((s) => s.key === "deep_learning");
   const dlTargetMin = dlSubject?.daily_target_minutes ?? 90;
   const dlStudiedSec = liveSubjectSeconds["deep_learning"] || 0;
+  const dailyPct = Math.min(100, Math.round((dlStudiedSec / (dlTargetMin * 60)) * 100));
 
   const session1 = dayData.tasks.find((t) => t.task_key === "dl_s1");
   const session2 = dayData.tasks.find((t) => t.task_key === "dl_s2");
@@ -81,25 +86,41 @@ export const DeepLearningPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-            Deep Learning Tracker
-          </h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            CampusX 100 Days of Deep Learning (84 videos) · Daily target: {dlTargetMin} minutes (1.5 hours).
-          </p>
+      <PageHeader
+        eyebrow="Subject Tracker"
+        icon={<SubjectIconBadge subjectKey="deep_learning" size="lg" />}
+        title="Deep Learning Tracker"
+        description={`CampusX 100 Days of Deep Learning (84 videos) · Daily target: ${dlTargetMin} minutes (1.5 hours).`}
+        actions={
+          <div className="tracker-card px-4 py-2.5 text-right">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Studied Today
+            </div>
+            <div className="font-mono-tabular mt-0.5 text-lg font-semibold text-[var(--text-primary)]">
+              {formatDurationShort(dlStudiedSec)}{" "}
+              <span className="text-xs font-normal text-[var(--text-muted)]">
+                / {dlTargetMin}m ({dailyPct}%)
+              </span>
+            </div>
+          </div>
+        }
+      />
+
+      {/* Daily Progress Strip */}
+      <div className="tracker-card p-4">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-medium text-[var(--text-secondary)]">
+            Daily Deep Learning Progress
+          </span>
+          <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+            {dailyPct}%
+          </span>
         </div>
-        <div className="text-right">
-          <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-            Studied Today
-          </div>
-          <div className="font-mono-tabular text-lg font-semibold text-[var(--text-primary)]">
-            {formatDurationShort(dlStudiedSec)}{" "}
-            <span className="text-xs font-normal text-[var(--text-muted)]">
-              / {dlTargetMin}m
-            </span>
-          </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${meta.barClass}`}
+            style={{ width: `${dailyPct}%` }}
+          />
         </div>
       </div>
 
@@ -108,6 +129,7 @@ export const DeepLearningPage: React.FC = () => {
           <SessionChecklistCard
             task={session1}
             timerKey="dl_s1"
+            sessionBadge={`Session 1 · ${session1.target_minutes}m`}
             completeLabel="Complete Session 1"
           />
         )}
@@ -115,33 +137,36 @@ export const DeepLearningPage: React.FC = () => {
           <SessionChecklistCard
             task={session2}
             timerKey="dl_s2"
+            sessionBadge={`Session 2 · ${session2.target_minutes}m`}
             completeLabel="Complete Session 2"
           />
         )}
       </div>
 
       {/* Manual Course Progress Tracker */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+      <div className="tracker-card p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
               Playlist Progress Log (Manual)
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
               Manually record your last completed CampusX video. Nothing is auto-marked.
             </p>
           </div>
-          <div className="text-right">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-right">
             <div className="font-mono-tabular text-sm font-semibold text-[var(--text-primary)]">
               {highestVideo} / 84 videos
             </div>
-            <div className="text-[11px] text-[var(--text-muted)]">{pct}% completed</div>
+            <div className="text-[11px] text-violet-600 dark:text-violet-400">
+              {pct}% completed
+            </div>
           </div>
         </div>
 
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
           <div
-            className="h-full rounded-full bg-indigo-500 transition-all duration-300"
+            className="h-full rounded-full bg-violet-500 transition-all duration-300"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -158,7 +183,7 @@ export const DeepLearningPage: React.FC = () => {
               value={videoNumber}
               onChange={(e) => setVideoNumber(e.target.value)}
               placeholder="e.g. 14"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-violet-500 focus:outline-none"
             />
           </div>
 
@@ -171,7 +196,7 @@ export const DeepLearningPage: React.FC = () => {
               value={videoTitle}
               onChange={(e) => setVideoTitle(e.target.value)}
               placeholder="Enter video title"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-violet-500 focus:outline-none"
             />
           </div>
 
@@ -183,7 +208,7 @@ export const DeepLearningPage: React.FC = () => {
               type="date"
               value={completionDate}
               onChange={(e) => setCompletionDate(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-violet-500 focus:outline-none"
             />
           </div>
 
@@ -193,48 +218,48 @@ export const DeepLearningPage: React.FC = () => {
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Optional notes"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-violet-500 focus:outline-none"
             />
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-60"
+            className="btn-press inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-violet-500 disabled:opacity-60"
           >
             <Plus className="h-3.5 w-3.5" />
             {submitting ? "Adding..." : "Log Video"}
           </button>
         </form>
 
-        {errorMsg && <p className="text-xs text-red-500">{errorMsg}</p>}
+        {errorMsg && <p className="text-xs text-rose-500">{errorMsg}</p>}
 
-        {courseData && courseData.entries.length > 0 && (
+        {courseData && courseData.entries.length > 0 ? (
           <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] pt-2">
             {courseData.entries.map((entry) => (
               <div
                 key={entry.id}
                 className="flex items-center justify-between gap-3 py-2.5 text-xs"
               >
-                <div>
-                  <span className="font-mono-tabular font-semibold text-indigo-500">
+                <div className="min-w-0">
+                  <span className="font-mono-tabular rounded-md bg-violet-500/12 px-1.5 py-0.5 font-semibold text-violet-600 dark:text-violet-400">
                     #{entry.video_number}
                   </span>{" "}
-                  <span className="font-medium text-[var(--text-primary)]">
+                  <span className="ml-1.5 font-medium text-[var(--text-primary)]">
                     {entry.video_title || "Untitled video"}
                   </span>
                   {entry.notes && (
                     <span className="ml-2 text-[var(--text-muted)]">· {entry.notes}</span>
                   )}
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex shrink-0 items-center gap-3">
                   <span className="text-[var(--text-muted)]">
                     {formatDisplayDate(entry.completion_date)}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleDeleteVideo(entry.id)}
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-red-500"
+                    className="btn-press rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-500"
                     title="Delete entry"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -243,6 +268,12 @@ export const DeepLearningPage: React.FC = () => {
               </div>
             ))}
           </div>
+        ) : (
+          <EmptyState
+            illustration={<EmptyEntriesIllustration className="h-16 w-20" />}
+            title="No videos logged yet"
+            description="Record the CampusX video number and title whenever you finish a lecture."
+          />
         )}
       </div>
     </div>

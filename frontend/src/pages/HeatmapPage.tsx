@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Flame } from "lucide-react";
 import { api } from "../api";
+import { PageHeader, PageSkeleton } from "../components/ui/Feedback";
 import type { HeatmapPayload } from "../types";
 import { formatDisplayDate, formatDurationShort } from "../utils/time";
 
@@ -23,6 +25,7 @@ export const HeatmapPage: React.FC = () => {
       try {
         const res = await api.getHeatmap(year);
         setData(res);
+        setActiveCell(null);
       } finally {
         setLoading(false);
       }
@@ -50,38 +53,39 @@ export const HeatmapPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">Study Heatmap</h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Daily study intensity across the calendar year powered by your verified study ledger.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
-          {(data?.available_years || [2026, 2027]).map((y) => (
-            <button
-              key={y}
-              type="button"
-              onClick={() => setYear(y)}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition ${
-                year === y
-                  ? "bg-indigo-600 text-white"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-              }`}
-            >
-              {y}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Yearly Consistency"
+        icon={
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+            <Flame className="h-5 w-5" />
+          </div>
+        }
+        title="Study Heatmap"
+        description="Daily study intensity across the calendar year powered by your verified study ledger."
+        actions={
+          <div className="flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 shadow-xs">
+            {(data?.available_years || [2026, 2027]).map((y) => (
+              <button
+                key={y}
+                type="button"
+                onClick={() => setYear(y)}
+                className={`btn-press rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                  year === y
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                {y}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {loading || !data ? (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
-          Loading heatmap...
-        </div>
+        <PageSkeleton cards={2} />
       ) : (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="tracker-card p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="text-[var(--text-secondary)]">
               <strong className="font-mono-tabular text-[var(--text-primary)]">
@@ -99,7 +103,7 @@ export const HeatmapPage: React.FC = () => {
               {([0, 1, 2, 3, 4] as const).map((lvl) => (
                 <span
                   key={lvl}
-                  className={`inline-block h-3 w-3 rounded-[3px] ${INTENSITY_CLASSES[lvl]}`}
+                  className={`inline-block h-3.5 w-3.5 rounded-[4px] ${INTENSITY_CLASSES[lvl]}`}
                   title={
                     lvl === 0
                       ? "0m"
@@ -108,8 +112,8 @@ export const HeatmapPage: React.FC = () => {
                         : lvl === 2
                           ? "1–3h"
                           : lvl === 3
-                            ? "3–6h"
-                            : "6h+"
+                            ? "3–6h 45m"
+                            : "6h 45m+"
                   }
                 />
               ))}
@@ -119,7 +123,7 @@ export const HeatmapPage: React.FC = () => {
 
           <div className="overflow-x-auto pb-2">
             <div className="inline-flex gap-1">
-              <div className="mr-1.5 grid grid-rows-7 gap-1 text-[10px] text-[var(--text-muted)]">
+              <div className="mr-1.5 grid grid-rows-7 gap-1 text-[10px] font-medium text-[var(--text-muted)]">
                 <div className="h-3.5 leading-3.5">Sun</div>
                 <div className="h-3.5 leading-3.5">Mon</div>
                 <div className="h-3.5 leading-3.5">Tue</div>
@@ -138,9 +142,9 @@ export const HeatmapPage: React.FC = () => {
                         type="button"
                         onMouseEnter={() => setActiveCell(cell)}
                         onClick={() => setActiveCell(cell)}
-                        className={`h-3.5 w-3.5 rounded-[3px] transition hover:ring-2 hover:ring-indigo-400 ${
-                          INTENSITY_CLASSES[cell.intensity]
-                        }`}
+                        className={`h-3.5 w-3.5 rounded-[4px] transition hover:ring-2 hover:ring-indigo-400 ${
+                          activeCell?.date === cell.date ? "ring-2 ring-indigo-500" : ""
+                        } ${INTENSITY_CLASSES[cell.intensity]}`}
                         title={`${cell.date}: ${formatDurationShort(cell.total_seconds)}`}
                         aria-label={`${cell.date}: ${formatDurationShort(cell.total_seconds)}`}
                       />
@@ -154,42 +158,54 @@ export const HeatmapPage: React.FC = () => {
           </div>
 
           {/* Selected / Hovered Day Inspector */}
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-4">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-4">
             {activeCell ? (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-6 text-xs">
+              <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-6">
                 <div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Date</div>
-                  <div className="font-semibold text-[var(--text-primary)]">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Date
+                  </div>
+                  <div className="mt-0.5 font-semibold text-[var(--text-primary)]">
                     {formatDisplayDate(activeCell.date)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Study Time</div>
-                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Study Time
+                  </div>
+                  <div className="font-mono-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
                     {formatDurationShort(activeCell.total_seconds)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Daily Target</div>
-                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                    {Math.round(activeCell.target_minutes / 60)}h
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Daily Target
+                  </div>
+                  <div className="font-mono-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                    {formatDurationShort(activeCell.target_minutes * 60)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Completion</div>
-                  <div className="font-mono-tabular font-semibold text-indigo-500">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Completion
+                  </div>
+                  <div className="font-mono-tabular mt-0.5 font-semibold text-indigo-500">
                     {activeCell.completion_percent}%
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Coins Earned</div>
-                  <div className="font-mono-tabular font-semibold text-amber-500">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Coins Earned
+                  </div>
+                  <div className="font-mono-tabular mt-0.5 font-semibold text-amber-500">
                     +{activeCell.coins_earned}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Tasks Done</div>
-                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Tasks Done
+                  </div>
+                  <div className="font-mono-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
                     {activeCell.completed_tasks} / {activeCell.total_tasks}
                   </div>
                 </div>

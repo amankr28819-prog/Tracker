@@ -1,6 +1,24 @@
 import React, { useEffect, useState } from "react";
-import { Download, FileText, HardDrive, Plus, RotateCcw, Save, Trash2, Upload, X } from "lucide-react";
+import {
+  Bell,
+  Code2,
+  Download,
+  FileText,
+  HardDrive,
+  Plus,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  SlidersHorizontal,
+  Target,
+  Trash2,
+  Upload,
+  UserCheck,
+  X,
+} from "lucide-react";
 import { api } from "../api";
+import { PageHeader } from "../components/ui/Feedback";
+import { SubjectIconBadge } from "../components/ui/SubjectMeta";
 import { useStudy } from "../context/StudyContext";
 import type { BackupListResponse, SubjectConfig, ThemeMode, UploadedFileItem } from "../types";
 
@@ -208,41 +226,49 @@ export const SettingsPage: React.FC = () => {
     .reduce((sum, s) => sum + (Number(s.daily_target_minutes) || 0), 0);
 
   return (
-    <form onSubmit={handleSave} className="space-y-6 max-w-4xl">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">Settings</h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Configure Semester 4 date, study targets, subjects, DSA revision topics, and data exports.
-          </p>
-        </div>
-
-        <button
-          type="submit"
-          disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-60"
-        >
-          <Save className="h-3.5 w-3.5" />
-          {saving ? "Saving..." : "Save Settings"}
-        </button>
-      </div>
+    <form onSubmit={handleSave} className="max-w-4xl space-y-6">
+      <PageHeader
+        eyebrow="Workspace Preferences"
+        icon={
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+            <SlidersHorizontal className="h-5 w-5" />
+          </div>
+        }
+        title="Settings"
+        description="Configure Semester 4 date, study targets, subjects, DSA revision topics, and data exports."
+        actions={
+          <button
+            type="submit"
+            disabled={saving}
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-60"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saving ? "Saving..." : "Save Settings"}
+          </button>
+        }
+      />
 
       {statusMsg && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-500">
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-500">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-medium text-rose-500">
           {errorMsg}
         </div>
       )}
 
       {/* General & Semester Countdown */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-          General &amp; Semester Countdown
-        </h2>
+      <section className="tracker-card p-5 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+            <UserCheck className="h-4 w-4" />
+          </span>
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+            General &amp; Semester Countdown
+          </h2>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
@@ -252,7 +278,7 @@ export const SettingsPage: React.FC = () => {
               type="text"
               value={userName}
               onChange={(e) => setUserName(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
             />
           </div>
 
@@ -265,13 +291,13 @@ export const SettingsPage: React.FC = () => {
                 type="date"
                 value={semesterDate}
                 onChange={(e) => setSemesterDate(e.target.value)}
-                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+                className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
               />
               {semesterDate && (
                 <button
                   type="button"
                   onClick={() => setSemesterDate("")}
-                  className="rounded-lg border border-[var(--border-subtle)] px-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                  className="btn-press rounded-xl border border-[var(--border-subtle)] px-3 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
                 >
                   Clear
                 </button>
@@ -286,7 +312,7 @@ export const SettingsPage: React.FC = () => {
             <select
               value={theme}
               onChange={(e) => setTheme(e.target.value as ThemeMode)}
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
             >
               <option value="dark">Dark Mode</option>
               <option value="light">Light Mode</option>
@@ -301,28 +327,33 @@ export const SettingsPage: React.FC = () => {
               type="text"
               value={settings.timezone}
               disabled
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-muted)]"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-muted)]"
             />
           </div>
         </div>
       </section>
 
       {/* Targets & Subjects */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+      <section className="tracker-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Daily Study Targets &amp; Subjects
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Default schedule totals 405 minutes (6 hours 45 minutes) with SQL active.
-            </p>
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 text-emerald-500">
+              <Target className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Daily Study Targets &amp; Subjects
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Default schedule totals 405 minutes (6 hours 45 minutes) with SQL active.
+              </p>
+            </div>
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
-            <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3.5">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
               <input
                 type="checkbox"
                 checked={autoSyncTarget}
@@ -348,7 +379,7 @@ export const SettingsPage: React.FC = () => {
             )}
           </div>
 
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 space-y-2.5">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3.5 space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[var(--text-primary)]">
@@ -421,13 +452,13 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
+        <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)]">
           {subjects.map((subj) => (
             <div
               key={subj.key}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]/35"
             >
-              <label className="flex items-center gap-2.5 cursor-pointer">
+              <label className="flex cursor-pointer items-center gap-2.5">
                 <input
                   type="checkbox"
                   checked={subj.enabled}
@@ -435,6 +466,7 @@ export const SettingsPage: React.FC = () => {
                     handleSubjectChange(subj.key, { enabled: e.target.checked })
                   }
                 />
+                <SubjectIconBadge subjectKey={subj.key} size="sm" />
                 <span className="text-xs font-medium text-[var(--text-primary)]">
                   {subj.name}
                 </span>
@@ -452,14 +484,14 @@ export const SettingsPage: React.FC = () => {
                       daily_target_minutes: Number(e.target.value),
                     })
                   }
-                  className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-mono-tabular text-[var(--text-primary)]"
+                  className="font-mono-tabular w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
                 />
               </div>
             </div>
           ))}
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
           <input
             type="checkbox"
             checked={sqlAutoDisable}
@@ -470,20 +502,25 @@ export const SettingsPage: React.FC = () => {
       </section>
 
       {/* DSA Revision Topic List */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              DSA Random Revision Topics
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              One random topic per day is picked from this list.
-            </p>
+      <section className="tracker-card p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+              <Code2 className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                DSA Random Revision Topics
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                One random topic per day is picked from this list.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => setTopics(DEFAULT_REVISION_TOPICS)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
           >
             <RotateCcw className="h-3 w-3" />
             Restore Defaults
@@ -494,14 +531,14 @@ export const SettingsPage: React.FC = () => {
           {topics.map((topic) => (
             <span
               key={topic}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 px-2.5 py-1 text-xs text-[var(--text-primary)]"
             >
               {topic}
               {topics.length > 1 && (
                 <button
                   type="button"
                   onClick={() => handleRemoveTopic(topic)}
-                  className="text-[var(--text-muted)] hover:text-red-500"
+                  className="text-[var(--text-muted)] hover:text-rose-500"
                   aria-label={`Remove ${topic}`}
                 >
                   <X className="h-3 w-3" />
@@ -523,12 +560,12 @@ export const SettingsPage: React.FC = () => {
               }
             }}
             placeholder="Add a DSA topic (e.g. Tries, Bit Manipulation)"
-            className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
+            className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
           />
           <button
             type="button"
             onClick={handleAddTopic}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Topic
@@ -537,10 +574,17 @@ export const SettingsPage: React.FC = () => {
       </section>
 
       {/* Daily Reminder */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">Daily Reminder</h2>
+      <section className="tracker-card p-5 space-y-3">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-500/20 bg-amber-500/10 text-amber-500">
+            <Bell className="h-4 w-4" />
+          </span>
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+            Daily Reminder
+          </h2>
+        </div>
         <div className="flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
             <input
               type="checkbox"
               checked={reminderEnabled}
@@ -553,21 +597,26 @@ export const SettingsPage: React.FC = () => {
             value={reminderTime}
             disabled={!reminderEnabled}
             onChange={(e) => setReminderTime(e.target.value)}
-            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] disabled:opacity-50"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] disabled:opacity-50"
           />
         </div>
       </section>
 
       {/* Export & Reset */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-          Data Export &amp; Safety
-        </h2>
+      <section className="tracker-card p-5 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/20 bg-sky-500/10 text-sky-500">
+            <ShieldCheck className="h-4 w-4" />
+          </span>
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+            Data Export &amp; Safety
+          </h2>
+        </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => api.downloadExport("csv", "tracker_study_history.csv")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Export Study History (CSV)
@@ -576,7 +625,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => api.downloadExport("json", "tracker_study_history.json")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Export Full Backup (JSON)
@@ -585,7 +634,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => api.downloadExport("coins_csv", "tracker_coin_history.csv")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Coin History (CSV)
@@ -594,7 +643,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => api.downloadExport("journal_json", "tracker_journal_entries.json")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Journal Entries (JSON)
@@ -603,7 +652,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => api.downloadExport("analytics_json", "tracker_analytics.json")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             Analytics (JSON)
@@ -636,7 +685,7 @@ export const SettingsPage: React.FC = () => {
                   setCreatingBackup(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
             >
               <Plus className="h-3.5 w-3.5" />
               {creatingBackup ? "Backing up..." : "Create Manual Backup"}
@@ -644,7 +693,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {backupsData && backupsData.backups.length > 0 && (
-            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] max-h-48 overflow-y-auto">
+            <div className="max-h-48 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-xl border border-[var(--border-subtle)]">
               {backupsData.backups.map((b) => (
                 <div
                   key={b.id}
@@ -654,7 +703,7 @@ export const SettingsPage: React.FC = () => {
                     <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
                       {b.filename}
                     </span>
-                    <span className="ml-2 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-muted)]">
+                    <span className="ml-2 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-muted)]">
                       {b.backup_type}
                     </span>
                     <span className="ml-2 text-[11px] text-[var(--text-muted)]">
@@ -666,7 +715,7 @@ export const SettingsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => api.downloadBackup(b.filename)}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      className="btn-press inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
                       <Download className="h-3 w-3" />
                       Download
@@ -677,7 +726,7 @@ export const SettingsPage: React.FC = () => {
                         setRestoreTarget(b.filename);
                         setRestoreConfirmInput("");
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      className="btn-press inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
                       <Upload className="h-3 w-3" />
                       Restore
@@ -689,7 +738,7 @@ export const SettingsPage: React.FC = () => {
           )}
 
           {restoreTarget && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
               <div className="text-xs font-medium text-amber-600 dark:text-amber-400">
                 Restore database from <code>{restoreTarget}</code>? A pre-restore safety backup will be created automatically. Type <code>RESTORE</code> to confirm.
               </div>
@@ -714,14 +763,14 @@ export const SettingsPage: React.FC = () => {
                     await Promise.all([refreshAll(), loadBackups()]);
                     setStatusMsg("Database restored from backup.");
                   }}
-                  className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500"
+                  className="btn-press rounded-lg bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500"
                 >
                   Confirm Restore
                 </button>
                 <button
                   type="button"
                   onClick={() => setRestoreTarget(null)}
-                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)]"
+                  className="btn-press rounded-lg border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)]"
                 >
                   Cancel
                 </button>
@@ -750,9 +799,9 @@ export const SettingsPage: React.FC = () => {
               value={fileNotes}
               onChange={(e) => setFileNotes(e.target.value)}
               placeholder="Optional note for attachment..."
-              className="min-w-[180px] flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
+              className="min-w-[180px] flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)]"
             />
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]">
+            <label className="btn-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]">
               <Upload className="h-3.5 w-3.5" />
               {uploadingFile ? "Uploading..." : "Upload File"}
               <input
@@ -782,7 +831,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {files.length > 0 && (
-            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] max-h-44 overflow-y-auto">
+            <div className="max-h-44 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-xl border border-[var(--border-subtle)]">
               {files.map((f) => (
                 <div
                   key={f.id}
@@ -792,7 +841,7 @@ export const SettingsPage: React.FC = () => {
                     <span className="font-medium text-[var(--text-primary)]">
                       {f.original_filename}
                     </span>
-                    <span className="ml-2 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-muted)]">
+                    <span className="ml-2 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-muted)]">
                       {f.storage_provider}
                     </span>
                     <span className="ml-2 text-[11px] text-[var(--text-muted)]">
@@ -806,7 +855,7 @@ export const SettingsPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => api.downloadFile(f.id, f.original_filename)}
-                      className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      className="btn-press inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                     >
                       <Download className="h-3 w-3" />
                       Download
@@ -817,7 +866,7 @@ export const SettingsPage: React.FC = () => {
                         await api.deleteFile(f.id);
                         await loadFiles();
                       }}
-                      className="rounded border border-red-500/30 p-1 text-red-500 hover:bg-red-500/10"
+                      className="btn-press rounded-lg border border-rose-500/30 p-1 text-rose-500 hover:bg-rose-500/10"
                       aria-label="Delete file"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -834,14 +883,14 @@ export const SettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowResetBox(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-500 transition hover:bg-red-500/20"
+              className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-500 transition hover:bg-rose-500/20"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Reset All Study Data
             </button>
           ) : (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-4 space-y-3">
-              <div className="text-xs font-medium text-red-500">
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4 space-y-3">
+              <div className="text-xs font-medium text-rose-500">
                 This permanently deletes all tasks, timers, study sessions, backlog, and history.
                 Type <code>RESET</code> to confirm.
               </div>
@@ -851,13 +900,13 @@ export const SettingsPage: React.FC = () => {
                   value={resetConfirmInput}
                   onChange={(e) => setResetConfirmInput(e.target.value)}
                   placeholder="Type RESET"
-                  className="rounded-lg border border-red-500/30 bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                  className="rounded-lg border border-rose-500/30 bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={resetting}
                   onClick={handleResetAll}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-60"
+                  className="btn-press rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-60"
                 >
                   {resetting ? "Resetting..." : "Confirm Permanent Reset"}
                 </button>
@@ -867,7 +916,7 @@ export const SettingsPage: React.FC = () => {
                     setShowResetBox(false);
                     setResetConfirmInput("");
                   }}
-                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+                  className="btn-press rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
                 >
                   Cancel
                 </button>

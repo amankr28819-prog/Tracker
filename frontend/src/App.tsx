@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Cloud,
   Coins,
-  Command,
   HelpCircle,
   Menu,
   Moon,
@@ -19,9 +18,10 @@ import {
 import { StudyProvider, useStudy } from "./context/StudyContext";
 import { Sidebar } from "./components/Sidebar";
 import { FocusModeOverlay } from "./components/FocusModeOverlay";
-import { CommandPalette, ShortcutsHelpModal } from "./components/CommandPalette";
+import { ShortcutsHelpModal } from "./components/ShortcutsHelpModal";
 import { ExtraStudyModal } from "./components/ExtraStudyModal";
 import { DashboardPage } from "./pages/DashboardPage";
+import { PageSkeleton } from "./components/ui/Feedback";
 import { ChecklistHubPage } from "./pages/ChecklistHubPage";
 import { DsaPage } from "./pages/DsaPage";
 import { DeepLearningPage } from "./pages/DeepLearningPage";
@@ -76,7 +76,6 @@ const AppShell: React.FC = () => {
   const [activePage, setActivePage] = useState<NavPage>("dashboard");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quickExtraOpen, setQuickExtraOpen] = useState(false);
   const [celebrationMsg, setCelebrationMsg] = useState<string | null>(null);
@@ -107,15 +106,9 @@ const AppShell: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [celebrationMsg]);
 
-  // Global keyboard shortcuts (Ctrl+K, E, T, ?)
+  // Global keyboard shortcuts (E, T, ?)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -142,15 +135,20 @@ const AppShell: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-app)]">
-        <div className="text-center space-y-3">
-          <img
-            src="/logo.png"
-            alt="Tracker Logo"
-            className="mx-auto h-14 w-auto rounded-lg bg-white/95 p-1 object-contain shadow-sm"
-          />
-          <div className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
-          <p className="text-xs text-[var(--text-muted)]">Loading your study logbook...</p>
+      <div className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)]">
+        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
+          <div className="flex items-center gap-3">
+            <img
+              src="/logo.png"
+              alt="Tracker Logo"
+              className="h-9 w-auto rounded-md bg-white/95 p-0.5 object-contain shadow-xs"
+            />
+            <div>
+              <div className="font-display text-sm font-semibold">Tracker</div>
+              <div className="text-xs text-[var(--text-muted)]">Syncing your study workspace...</div>
+            </div>
+          </div>
+          <PageSkeleton cards={3} />
         </div>
       </div>
     );
@@ -214,7 +212,7 @@ const AppShell: React.FC = () => {
               alt="Tracker Logo"
               className="h-7 w-auto rounded bg-white/95 p-0.5 object-contain lg:hidden"
             />
-            <span className="text-xs font-medium text-[var(--text-muted)]">
+            <span className="font-display text-sm font-semibold tracking-tight text-[var(--text-primary)]">
               {PAGE_TITLES[activePage]}
             </span>
           </div>
@@ -265,31 +263,19 @@ const AppShell: React.FC = () => {
             )}
             {syncState.status === "idle" && isOnline && (
               <span
-                className="hidden items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] text-[var(--text-muted)] xl:inline-flex"
+                className="hidden items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--text-muted)] xl:inline-flex"
                 title="Connected to private cloud database"
               >
-                <Cloud className="h-3 w-3 text-emerald-500" />
+                <Cloud className="h-3.5 w-3.5 text-emerald-500" />
                 <span>Synced</span>
               </span>
             )}
-
-            {/* Command Palette trigger */}
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="hidden items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:inline-flex"
-              title="Command Palette (Ctrl+K)"
-            >
-              <Command className="h-3 w-3" />
-              <span>Quick Jump</span>
-              <kbd className="rounded bg-[var(--bg-surface)] px-1 py-0.5 text-[10px]">Ctrl K</kbd>
-            </button>
 
             {/* Prominent Coin Balance */}
             <button
               type="button"
               onClick={() => setActivePage("coins")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-600 transition hover:bg-amber-500/20 dark:text-amber-400"
+              className="btn-press inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-xs font-semibold text-amber-600 transition hover:bg-amber-500/20 dark:text-amber-400"
               title={`${dayData?.coin_summary?.remaining_minutes_toward_next ?? 0}/60 min toward next coin — view Coin History`}
             >
               <Coins className="h-3.5 w-3.5" />
@@ -420,7 +406,10 @@ const AppShell: React.FC = () => {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          key={activePage}
+          className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 animate-page-enter"
+        >
           {activePage === "dashboard" && <DashboardPage onNavigate={setActivePage} />}
           {activePage === "checklist" && <ChecklistHubPage onNavigate={setActivePage} />}
           {activePage === "dsa" && <DsaPage />}
@@ -441,15 +430,6 @@ const AppShell: React.FC = () => {
       </div>
 
       <FocusModeOverlay />
-
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        onNavigate={setActivePage}
-        onToggleTheme={toggleTheme}
-        onOpenExtraStudy={() => setQuickExtraOpen(true)}
-        onOpenShortcutsHelp={() => setShortcutsOpen(true)}
-      />
 
       <ShortcutsHelpModal
         open={shortcutsOpen}

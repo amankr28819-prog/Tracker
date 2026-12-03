@@ -340,8 +340,13 @@ def _build_tasks_spec(
 
     if is_sql_active_for_date(settings, subjects, date_str):
         sql_target = int(subjects["sql"]["daily_target_minutes"])
-        specs.append(
-            ("sql_s1", "sql", f"SQL — Session ({sql_target} minutes)", "session", sql_target, 30)
+        sql_s1 = sql_target // 2
+        sql_s2 = sql_target - sql_s1
+        specs.extend(
+            [
+                ("sql_s1", "sql", f"SQL — Session 1 ({sql_s1} minutes)", "session", sql_s1, 30),
+                ("sql_s2", "sql", f"SQL — Session 2 ({sql_s2} minutes)", "session", sql_s2, 31),
+            ]
         )
 
     eng = subjects.get("english")
@@ -551,8 +556,9 @@ def serialize_timers(conn: DBConnection) -> list[dict[str, Any]]:
                 WHEN 'dl_s1' THEN 7
                 WHEN 'dl_s2' THEN 8
                 WHEN 'advanced_ml' THEN 9
-                WHEN 'sql' THEN 10
-                WHEN 'english' THEN 11
+                WHEN 'sql_s1' THEN 10
+                WHEN 'sql_s2' THEN 11
+                WHEN 'english' THEN 12
                 ELSE 100
             END ASC,
             COALESCE(backlog_item_id, 0) ASC,
@@ -1621,7 +1627,15 @@ def get_day_payload(conn: DBConnection, date_str: str | None = None) -> dict[str
         )
 
     sql_completed_days = conn.execute(
-        "SELECT COUNT(DISTINCT date) AS cnt FROM daily_tasks WHERE task_key = 'sql_s1' AND status = 'completed'"
+        """
+        SELECT COUNT(*) AS cnt FROM (
+            SELECT date
+            FROM daily_tasks
+            WHERE subject_key = 'sql' AND task_key IN ('sql_s1', 'sql_s2')
+            GROUP BY date
+            HAVING SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) = 0
+        ) AS sql_done_days
+        """
     ).fetchone()["cnt"]
     start_d = date.fromisoformat(start_str)
     holiday_day_num = max(1, (date.fromisoformat(target_date) - start_d).days + 1)
@@ -1683,6 +1697,7 @@ def get_day_payload(conn: DBConnection, date_str: str | None = None) -> dict[str
         "coin_summary": {
             "total_coins": coin_summary["total_coins"],
             "coins_today": coin_summary["coins_today"],
+            "coins_this_week": coin_summary["coins_this_week"],
             "coins_earned_on_date": coin_summary["coins_by_date"].get(target_date, 0),
             "remaining_minutes_toward_next": coin_summary["remaining_minutes_toward_next"],
             "total_eligible_minutes": coin_summary["total_eligible_minutes"],

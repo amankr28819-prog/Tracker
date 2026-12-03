@@ -191,7 +191,8 @@ DEFAULT_TIMERS = [
     ("dl_s1", "deep_learning", "dl_s1", None, "Deep Learning Session 1"),
     ("dl_s2", "deep_learning", "dl_s2", None, "Deep Learning Session 2"),
     ("advanced_ml", "advanced_ml", "aml_s1", None, "Advanced ML Session"),
-    ("sql", "sql", "sql_s1", None, "SQL Session"),
+    ("sql_s1", "sql", "sql_s1", None, "SQL Session 1"),
+    ("sql_s2", "sql", "sql_s2", None, "SQL Session 2"),
     ("english", "english", "eng_s1", None, "English Speaking Practice"),
 ]
 
@@ -656,6 +657,98 @@ def _apply_data_migrations(conn: DBConnection) -> None:
         conn.execute(
             "INSERT INTO schema_migrations (key, applied_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
             (migration_key, utc_now_iso()),
+        )
+
+    sql_split_key = "sql_two_sessions_45_45_v1"
+    split_applied = conn.execute(
+        "SELECT 1 FROM schema_migrations WHERE key = ?",
+        (sql_split_key,),
+    ).fetchone()
+    if not split_applied:
+        settings_row = conn.execute(
+            "SELECT timezone, semester_start_date, sql_auto_disable_after_10_days FROM settings WHERE id = 1"
+        ).fetchone()
+        tz_name = (settings_row["timezone"] if settings_row else None) or DEFAULT_TIMEZONE
+        today_str = local_today_str(tz_name)
+        now_iso = utc_now_iso()
+
+        # Migrate any active/paused legacy 'sql' timer into 'sql_s1' before removing legacy key
+        legacy_sql_timer = conn.execute(
+            "SELECT * FROM timer_state WHERE timer_key = 'sql'"
+        ).fetchone()
+        if legacy_sql_timer:
+            sql_s1_timer = conn.execute(
+                "SELECT * FROM timer_state WHERE timer_key = 'sql_s1'"
+            ).fetchone()
+            if (
+                sql_s1_timer
+                and sql_s1_timer["status"] == "idle"
+                and (
+                    legacy_sql_timer["status"] != "idle"
+                    or int(legacy_sql_timer["accumulated_seconds"] or 0) > 0
+                )
+            ):
+                conn.execute(
+                    """
+                    UPDATE timer_state
+                    SET status = ?, started_at = ?, accumulated_seconds = ?,
+                        active_date = ?, updated_at = ?
+                    WHERE timer_key = 'sql_s1'
+                    """,
+                    (
+                        legacy_sql_timer["status"],
+                        legacy_sql_timer["started_at"],
+                        int(legacy_sql_timer["accumulated_seconds"] or 0),
+                        legacy_sql_timer["active_date"],
+                        legacy_sql_timer["updated_at"] or now_iso,
+                    ),
+                )
+            conn.execute("DELETE FROM timer_state WHERE timer_key = 'sql'")
+
+        # Safely split today's pending 90m sql_s1 task into two 45m sessions without altering history
+        sql_subj = conn.execute(
+            "SELECT daily_target_minutes, enabled FROM subjects WHERE key = 'sql'"
+        ).fetchone()
+        sql_target = int(sql_subj["daily_target_minutes"]) if sql_subj else 90
+        sql_enabled = bool(sql_subj["enabled"]) if sql_subj else True
+        sem_date = (settings_row["semester_start_date"] if settings_row else None) or DEFAULT_SEMESTER_START_DATE
+        sql_auto_disable = bool(settings_row["sql_auto_disable_after_10_days"]) if settings_row else True
+        sql_active_today = sql_enabled and (not sql_auto_disable or today_str <= sem_date)
+
+        if sql_active_today:
+            s1_min = sql_target // 2
+            s2_min = sql_target - s1_min
+            today_s1 = conn.execute(
+                "SELECT id, status, target_minutes FROM daily_tasks WHERE date = ? AND task_key = 'sql_s1'",
+                (today_str,),
+            ).fetchone()
+            if today_s1 and today_s1["status"] == "pending" and int(today_s1["target_minutes"]) == sql_target:
+                conn.execute(
+                    """
+                    UPDATE daily_tasks
+                    SET title = ?, target_minutes = ?, sort_order = 30
+                    WHERE id = ?
+                    """,
+                    (f"SQL — Session 1 ({s1_min} minutes)", s1_min, today_s1["id"]),
+                )
+                today_s2 = conn.execute(
+                    "SELECT 1 FROM daily_tasks WHERE date = ? AND task_key = 'sql_s2'",
+                    (today_str,),
+                ).fetchone()
+                if not today_s2:
+                    conn.execute(
+                        """
+                        INSERT INTO daily_tasks (
+                            date, task_key, subject_key, title, task_type, target_minutes, status, notes, sort_order
+                        ) VALUES (?, 'sql_s2', 'sql', ?, 'session', ?, 'pending', '', 31)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        (today_str, f"SQL — Session 2 ({s2_min} minutes)", s2_min),
+                    )
+
+        conn.execute(
+            "INSERT INTO schema_migrations (key, applied_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (sql_split_key, now_iso),
         )
 
     cleanup_key = "remove_auth_tables_v1"

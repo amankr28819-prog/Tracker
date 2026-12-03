@@ -191,7 +191,7 @@ def test_11_12_13_backlog_transfer_completion_credits_today_and_carry_forward(
     client.post("/api/day/ensure")  # idempotent, no duplicates
 
     backlog_day2 = client.get("/api/backlog?status=pending").json()["items"]
-    assert len(backlog_day2) == 9
+    assert len(backlog_day2) == 10
     assert all(item["origin_date"] == "2026-12-02" for item in backlog_day2)
 
     # Complete one backlog item on Day 2 (2026-12-03)
@@ -215,11 +215,11 @@ def test_11_12_13_backlog_transfer_completion_credits_today_and_carry_forward(
     # Skip another backlog item
     assert client.post(f"/api/backlog/{backlog_day2[1]['id']}/skip", json={}).status_code == 200
 
-    # Day 3 (2026-12-04): 7 remaining from Dec 2 + 10 unfinished from Dec 3 = 17
+    # Day 3 (2026-12-04): 8 remaining from Dec 2 + 11 unfinished from Dec 3 = 19
     monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-04")
     client.post("/api/day/ensure")
     backlog_day3 = client.get("/api/backlog?status=pending").json()["items"]
-    assert len(backlog_day3) == 17
+    assert len(backlog_day3) == 19
 
 
 def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
@@ -284,6 +284,7 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
             ).fetchall()
         }
         assert "sql_s1" in day11_keys
+        assert "sql_s2" in day11_keys
 
         ensure_day_initialized(conn, "2027-01-08")
         jan8_keys = {
@@ -293,6 +294,7 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
             ).fetchall()
         }
         assert "sql_s1" in jan8_keys
+        assert "sql_s2" in jan8_keys
 
         ensure_day_initialized(conn, "2027-01-09")
         jan9_keys = {
@@ -302,17 +304,21 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
             ).fetchall()
         }
         assert "sql_s1" not in jan9_keys
+        assert "sql_s2" not in jan9_keys
 
 
 def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(client: TestClient):
     # Verify default DSA Revision is 50m (4*25 + 50 = 150m DSA)
     assert client.get("/api/settings").json()["dsa_revision_minutes"] == 50
 
-    # Complete all today's tasks (4*25 + 50 + 90 + 45 + 90 + 30 = 405m = 6h 45m)
+    # Complete all today's tasks (4*25 + 50 + 90 + 45 + (45+45) + 30 = 405m = 6h 45m)
     day = client.get("/api/day/today").json()
-    sql_task = next(t for t in day["tasks"] if t["task_key"] == "sql_s1")
-    assert sql_task["target_minutes"] == 90
-    assert "90 minutes" in sql_task["title"]
+    sql_tasks = [t for t in day["tasks"] if t["subject_key"] == "sql"]
+    assert [t["task_key"] for t in sql_tasks] == ["sql_s1", "sql_s2"]
+    assert all(t["target_minutes"] == 45 for t in sql_tasks)
+    assert sum(t["target_minutes"] for t in sql_tasks) == 90
+    assert "45 minutes" in sql_tasks[0]["title"]
+    assert "45 minutes" in sql_tasks[1]["title"]
     assert sum(t["target_minutes"] for t in day["tasks"]) == 405
     for t in day["tasks"]:
         assert client.patch(f"/api/tasks/{t['id']}", json={"status": "completed"}).status_code == 200
@@ -506,9 +512,10 @@ def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
 
     # Simulate an existing pre-migration DB state (SQL=45, settings=360, historical row=360)
     with database.db_session() as conn:
-        conn.execute("DELETE FROM schema_migrations WHERE key = 'sql_90_total_405_v1'")
+        conn.execute("DELETE FROM schema_migrations WHERE key IN ('sql_90_total_405_v1', 'sql_two_sessions_45_45_v1')")
         conn.execute("UPDATE subjects SET daily_target_minutes = 45 WHERE key = 'sql'")
         conn.execute("UPDATE settings SET daily_target_minutes = 360 WHERE id = 1")
+        conn.execute("DELETE FROM daily_tasks WHERE date = ? AND task_key = 'sql_s2'", (today_str,))
         conn.execute(
             """
             INSERT OR REPLACE INTO daily_summaries (date, daily_target_minutes, revision_topic, notes, created_at)
@@ -546,17 +553,19 @@ def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
             "SELECT daily_target_minutes FROM daily_summaries WHERE date = ?",
             (today_str,),
         ).fetchone()[0]
-        today_sql_task = conn.execute(
-            "SELECT title, target_minutes FROM daily_tasks WHERE date = ? AND task_key = 'sql_s1'",
+        today_sql_tasks = conn.execute(
+            "SELECT task_key, title, target_minutes FROM daily_tasks WHERE date = ? AND subject_key = 'sql' ORDER BY sort_order ASC",
             (today_str,),
-        ).fetchone()
+        ).fetchall()
 
     assert sql_target == 90
     assert settings_target == 405
     assert past_target == 360  # Historical record preserved
     assert today_target == 405
-    assert today_sql_task["target_minutes"] == 90
-    assert "90 minutes" in today_sql_task["title"]
+    assert [(r["task_key"], r["target_minutes"]) for r in today_sql_tasks] == [
+        ("sql_s1", 45),
+        ("sql_s2", 45),
+    ]
 
 
 def test_account_free_open_access_and_obsolete_auth_cleanup(client: TestClient):
@@ -762,7 +771,7 @@ def test_no_sqlite_specific_sql_and_postgres_timer_ordering(
     assert client.post(f"/api/timers/backlog_{bl_id}/start").status_code == 200
     timers = client.get("/api/timers").json()["timers"]
     keys = [t["timer_key"] for t in timers]
-    assert keys[:11] == [
+    assert keys[:12] == [
         "dsa",
         "dsa_q1",
         "dsa_q2",
@@ -772,10 +781,11 @@ def test_no_sqlite_specific_sql_and_postgres_timer_ordering(
         "dl_s1",
         "dl_s2",
         "advanced_ml",
-        "sql",
+        "sql_s1",
+        "sql_s2",
         "english",
     ]
-    assert f"backlog_{bl_id}" in keys[11:]
+    assert f"backlog_{bl_id}" in keys[12:]
 
     # Case-insensitive journal search (portable LOWER(...) LIKE LOWER(...))
     client.post(
@@ -785,3 +795,45 @@ def test_no_sqlite_specific_sql_and_postgres_timer_ordering(
     found = client.get("/api/journal?q=postgresql").json()["entries"]
     assert len(found) == 1
     assert "PostgreSQL Compatibility Fix" in found[0]["studied_text"]
+
+
+def test_sql_two_sessions_independent_timers_and_analytics(client: TestClient):
+    from datetime import datetime, timedelta, timezone
+    from app.database import db_session
+
+    day = client.get("/api/day/today").json()
+    sql_s1 = next(t for t in day["tasks"] if t["task_key"] == "sql_s1")
+    sql_s2 = next(t for t in day["tasks"] if t["task_key"] == "sql_s2")
+    assert sql_s1["target_minutes"] == 45
+    assert sql_s2["target_minutes"] == 45
+
+    # Quick-complete SQL Session 1 -> must NOT complete SQL Session 2
+    assert client.patch(f"/api/tasks/{sql_s1['id']}", json={"status": "completed"}).status_code == 200
+    day_mid = client.get("/api/day/today").json()
+    s1_mid = next(t for t in day_mid["tasks"] if t["task_key"] == "sql_s1")
+    s2_mid = next(t for t in day_mid["tasks"] if t["task_key"] == "sql_s2")
+    assert s1_mid["status"] == "completed"
+    assert s1_mid["credited_seconds"] == 2700
+    assert s2_mid["status"] == "pending"
+    assert day_mid["subject_seconds"]["sql"] == 2700
+
+    # Independent timer on sql_s2 works & blocks simultaneous second timer
+    assert client.post("/api/timers/sql_s2/start", json={}).status_code == 200
+    conflict = client.post("/api/timers/dsa/start", json={}).json()
+    assert conflict["conflict"] is True
+
+    # Simulate 30m elapsed on sql_s2 and complete via stopwatch
+    with db_session() as conn:
+        past_iso = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+        conn.execute(
+            "UPDATE timer_state SET started_at = ? WHERE timer_key = 'sql_s2'",
+            (past_iso,),
+        )
+    done = client.post("/api/timers/sql_s2/stop", json={"complete_task": True})
+    assert done.status_code == 200
+
+    day_end = client.get("/api/day/today").json()
+    assert day_end["subject_seconds"]["sql"] >= 4500  # 45m + 30m
+    assert day_end["sql_progress"]["completed_days"] == 1
+    analytics = client.get("/api/analytics?range_type=today").json()
+    assert analytics["lifetime"]["by_subject_seconds"]["sql"] >= 4500

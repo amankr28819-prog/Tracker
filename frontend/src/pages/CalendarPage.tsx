@@ -1,17 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Coins } from "lucide-react";
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Coins } from "lucide-react";
 import { api } from "../api";
+import { PageHeader, PageSkeleton } from "../components/ui/Feedback";
+import { SubjectIconBadge, getSubjectMeta } from "../components/ui/SubjectMeta";
 import type { AnalyticsPayload, DayPayload } from "../types";
 import { formatDisplayDate, formatDurationShort } from "../utils/time";
-
-const SUBJECT_LABELS: Record<string, string> = {
-  dsa: "DSA",
-  deep_learning: "Deep Learning",
-  advanced_ml: "Advanced ML",
-  sql: "SQL",
-  english: "English",
-  other: "Other",
-};
 
 export const CalendarPage: React.FC = () => {
   const [data, setData] = useState<AnalyticsPayload | null>(null);
@@ -56,8 +49,18 @@ export const CalendarPage: React.FC = () => {
 
   if (loading || !data) {
     return (
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
-        Loading calendar...
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Monthly Grid"
+          icon={
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+              <CalendarDays className="h-5 w-5" />
+            </div>
+          }
+          title="Study Calendar"
+          description="Monthly view of study hours, daily target status, coins earned, and backlog."
+        />
+        <PageSkeleton cards={2} />
       </div>
     );
   }
@@ -84,23 +87,27 @@ export const CalendarPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-[var(--border-subtle)] pb-4">
-        <h1 className="text-xl font-semibold text-[var(--text-primary)]">Study Calendar</h1>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Monthly view of study hours, daily target status, coins earned, and backlog. Click a date to inspect it.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Monthly Grid"
+        icon={
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+            <CalendarDays className="h-5 w-5" />
+          </div>
+        }
+        title="Study Calendar"
+        description="Monthly view of study hours, daily target status, coins earned, and backlog. Click a date to inspect it."
+      />
 
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-            <span className="inline-flex items-center gap-1">
+      <div className="tracker-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-emerald-500" /> Target Met
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-indigo-400" /> Partial Study
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <Coins className="h-3 w-3 text-amber-500" /> Coins Earned
             </span>
           </div>
@@ -115,12 +122,12 @@ export const CalendarPage: React.FC = () => {
                     : { year: prev.year, month: prev.month - 1 }
                 )
               }
-              className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="btn-press rounded-xl border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
               aria-label="Previous month"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="min-w-[130px] text-center text-xs font-semibold text-[var(--text-primary)]">
+            <span className="min-w-[140px] text-center font-display text-sm font-semibold text-[var(--text-primary)]">
               {monthLabel}
             </span>
             <button
@@ -132,7 +139,7 @@ export const CalendarPage: React.FC = () => {
                     : { year: prev.year, month: prev.month + 1 }
                 )
               }
-              className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="btn-press rounded-xl border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
               aria-label="Next month"
             >
               <ChevronRight className="h-4 w-4" />
@@ -140,7 +147,7 @@ export const CalendarPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-medium text-[var(--text-muted)]">
+        <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
             <div key={d} className="py-1">
               {d}
@@ -151,7 +158,7 @@ export const CalendarPage: React.FC = () => {
         <div className="grid grid-cols-7 gap-1.5">
           {cells.map((cell, idx) => {
             if (!cell.day || !cell.dateStr) {
-              return <div key={`empty-${idx}`} className="h-20 rounded-lg" />;
+              return <div key={`empty-${idx}`} className="h-20 rounded-xl" />;
             }
             const record = calendarMap[cell.dateStr];
             const isSelected = selectedDay?.date === cell.dateStr;
@@ -165,18 +172,18 @@ export const CalendarPage: React.FC = () => {
                 type="button"
                 disabled={!record}
                 onClick={() => handleSelectDate(cell.dateStr!)}
-                className={`flex h-20 flex-col justify-between rounded-lg border p-2 text-left transition ${
+                className={`flex h-20 flex-col justify-between rounded-xl border p-2 text-left transition ${
                   isSelected
-                    ? "border-indigo-500 bg-indigo-500/10"
+                    ? "border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500/25"
                     : record
-                      ? "border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 hover:border-[var(--border-strong)]"
-                      : "border-transparent bg-[var(--bg-subtle)]/20 opacity-45 cursor-default"
+                      ? "border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/45"
+                      : "cursor-default border-transparent bg-[var(--bg-subtle)]/20 opacity-45"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span
                     className={`font-mono-tabular text-xs font-medium ${
-                      isToday ? "text-indigo-500 font-semibold" : "text-[var(--text-primary)]"
+                      isToday ? "font-bold text-indigo-500" : "text-[var(--text-primary)]"
                     }`}
                   >
                     {cell.day}
@@ -188,16 +195,16 @@ export const CalendarPage: React.FC = () => {
                       </span>
                     )}
                     {record?.target_met ? (
-                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                      <CheckCircle2 className="h-3 w-3 text-emerald-500" />
                     ) : record && record.total_seconds > 0 ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                      <span className="h-2 w-2 rounded-full bg-indigo-500" />
                     ) : null}
                   </div>
                 </div>
 
                 {record && (
                   <div className="flex items-end justify-between text-[10px]">
-                    <span className="font-mono-tabular font-medium text-[var(--text-secondary)]">
+                    <span className="font-mono-tabular font-semibold text-[var(--text-secondary)]">
                       {record.hours > 0 ? `${record.hours}h` : "0h"}
                     </span>
                     {hasBacklog && (
@@ -214,36 +221,44 @@ export const CalendarPage: React.FC = () => {
       </div>
 
       {selectedDay && (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="tracker-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
                 {formatDisplayDate(selectedDay.date)}
               </h2>
-              <p className="text-xs text-[var(--text-muted)]">
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                 Studied {formatDurationShort(selectedDay.studied_seconds)} · Score{" "}
                 {selectedDay.daily_score.score}/100 · Coins +{selectedDay.coin_summary.coins_earned_on_date} · Revision:{" "}
                 {selectedDay.revision_topic || "—"}
               </p>
             </div>
-            <div className="text-xs font-medium text-[var(--text-secondary)]">
+            <div className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-secondary)]">
               {selectedDay.completed_tasks_count}/{selectedDay.tasks.length} tasks completed
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
             {(["dsa", "deep_learning", "advanced_ml", "sql", "english", "other"] as const).map(
-              (k) => (
-                <div
-                  key={k}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs"
-                >
-                  <div className="text-[10px] text-[var(--text-muted)]">{SUBJECT_LABELS[k]}</div>
-                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                    {formatDurationShort(selectedDay.subject_seconds[k] || 0)}
+              (k) => {
+                const sMeta = getSubjectMeta(k);
+                return (
+                  <div
+                    key={k}
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 p-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <SubjectIconBadge subjectKey={k} size="sm" />
+                      <span className="truncate text-[11px] font-medium text-[var(--text-muted)]">
+                        {sMeta.label}
+                      </span>
+                    </div>
+                    <div className="font-mono-tabular mt-2 text-sm font-semibold text-[var(--text-primary)]">
+                      {formatDurationShort(selectedDay.subject_seconds[k] || 0)}
+                    </div>
                   </div>
-                </div>
-              )
+                );
+              }
             )}
           </div>
 
@@ -252,7 +267,7 @@ export const CalendarPage: React.FC = () => {
               {selectedDay.tasks.map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 px-3 py-2 text-xs"
+                  className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 px-3 py-2 text-xs"
                 >
                   <span
                     className={
@@ -265,9 +280,9 @@ export const CalendarPage: React.FC = () => {
                     {t.dsa_details?.question_name ? ` — ${t.dsa_details.question_name}` : ""}
                   </span>
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize ${
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${
                       t.status === "completed"
-                        ? "bg-emerald-500/10 text-emerald-500"
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                         : "bg-[var(--bg-surface)] text-[var(--text-muted)]"
                     }`}
                   >
@@ -279,8 +294,9 @@ export const CalendarPage: React.FC = () => {
           )}
 
           {selectedDay.notes && (
-            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-3 text-xs text-[var(--text-secondary)]">
-              Daily Notes: {selectedDay.notes}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-3 text-xs text-[var(--text-secondary)]">
+              <span className="font-semibold text-[var(--text-primary)]">Daily Notes:</span>{" "}
+              {selectedDay.notes}
             </div>
           )}
         </div>

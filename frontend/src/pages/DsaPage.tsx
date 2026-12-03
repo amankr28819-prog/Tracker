@@ -11,18 +11,21 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Square,
 } from "lucide-react";
 import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
 import { TimerWidget } from "../components/TimerWidget";
+import { PageHeader } from "../components/ui/Feedback";
+import { SubjectIconBadge, getSubjectMeta } from "../components/ui/SubjectMeta";
 import type { DailyTask, DsaRevisionHistoryItem } from "../types";
 import { formatDisplayDate, formatDurationShort, formatHMS, getLiveTimerSeconds } from "../utils/time";
 
 const DIFFICULTY_STYLES: Record<string, string> = {
-  Easy: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-  Medium: "bg-amber-500/10 text-amber-500 border-amber-500/20",
-  Hard: "bg-red-500/10 text-red-500 border-red-500/20",
+  Easy: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25",
+  Medium: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25",
+  Hard: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25",
 };
 
 interface QuestionRowProps {
@@ -90,14 +93,22 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
     leetcodeUrl.trim().startsWith("http://") || leetcodeUrl.trim().startsWith("https://");
 
   return (
-    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+    <div
+      className={`tracker-card overflow-hidden transition-all duration-200 ${
+        done
+          ? "border-emerald-500/30 bg-emerald-500/[0.025]"
+          : isRunning
+            ? "border-indigo-500/40 ring-1 ring-indigo-500/15"
+            : ""
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             disabled={!done && !isIdle}
             onClick={() => requestTaskToggle(task)}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+            className="btn-press shrink-0 text-[var(--text-muted)] hover:text-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
             title={
               !done && !isIdle
                 ? "Stopwatch is active — click Complete on stopwatch to save actual time"
@@ -108,13 +119,13 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
             aria-label={`Toggle ${task.title}`}
           >
             {done ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              <CheckCircle2 className="h-5 w-5 text-emerald-500 animate-check-pop" />
             ) : (
               <Circle className="h-5 w-5" />
             )}
           </button>
 
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`text-sm font-medium ${
@@ -127,7 +138,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
               </span>
 
               {done && task.completion_mode && (
-                <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
                   {task.completion_mode === "stopwatch" ? "Stopwatch" : "Quick"} ·{" "}
                   {formatDurationShort(task.credited_seconds)}
                 </span>
@@ -135,18 +146,19 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
 
               {questionName && (
                 <span className="text-xs font-medium text-indigo-500">
-                  · {questionName}
+                  · {leetcodeNumber ? `#${leetcodeNumber} ` : ""}
+                  {questionName}
                 </span>
               )}
               {difficulty && (
                 <span
-                  className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${DIFFICULTY_STYLES[difficulty]}`}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${DIFFICULTY_STYLES[difficulty]}`}
                 >
                   {difficulty}
                 </span>
               )}
               {topic && !isRevision && (
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                <span className="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                   {topic}
                 </span>
               )}
@@ -156,12 +168,14 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
 
         <div className="flex flex-wrap items-center gap-1.5">
           {savedNotice && (
-            <span className="mr-1 text-[11px] font-medium text-emerald-500">Saved</span>
+            <span className="mr-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-500">
+              Saved
+            </span>
           )}
 
           {/* Individual Question Stopwatch Controls */}
           {timer && !done && (
-            <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1">
+            <div className="flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   isRunning
@@ -171,7 +185,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                       : "bg-[var(--border-strong)]"
                 }`}
               />
-              <span className="font-mono-tabular text-xs font-medium text-[var(--text-primary)] mr-1">
+              <span className="font-mono-tabular mr-1.5 text-xs font-semibold text-[var(--text-primary)]">
                 {formatHMS(elapsed)}
               </span>
 
@@ -179,10 +193,10 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                 <button
                   type="button"
                   onClick={() => timerAction(timer.timer_key, "start")}
-                  className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                  className="btn-press rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
                   title="Start question stopwatch"
                 >
-                  <Play className="inline h-3 w-3 mr-0.5" />
+                  <Play className="mr-1 inline h-3 w-3" />
                   Start
                 </button>
               )}
@@ -190,9 +204,9 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                 <button
                   type="button"
                   onClick={() => timerAction(timer.timer_key, "pause")}
-                  className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                  className="btn-press rounded-lg bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
                 >
-                  <Pause className="inline h-3 w-3 mr-0.5" />
+                  <Pause className="mr-1 inline h-3 w-3" />
                   Pause
                 </button>
               )}
@@ -200,9 +214,9 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                 <button
                   type="button"
                   onClick={() => timerAction(timer.timer_key, "resume")}
-                  className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                  className="btn-press rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
                 >
-                  <Play className="inline h-3 w-3 mr-0.5" />
+                  <Play className="mr-1 inline h-3 w-3" />
                   Resume
                 </button>
               )}
@@ -211,7 +225,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                   <button
                     type="button"
                     onClick={() => timerAction(timer.timer_key, "stop")}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    className="btn-press rounded-lg px-1.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                     title="Stop & save elapsed time"
                   >
                     <Square className="h-3 w-3" />
@@ -221,16 +235,16 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                     onClick={() =>
                       timerAction(timer.timer_key, "stop", { completeTask: true })
                     }
-                    className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
+                    className="btn-press rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
                     title="Complete question with actual stopwatch time"
                   >
-                    <Check className="inline h-3 w-3 mr-0.5" />
+                    <Check className="mr-1 inline h-3 w-3" />
                     Complete
                   </button>
                   <button
                     type="button"
                     onClick={() => timerAction(timer.timer_key, "reset")}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                    className="btn-press rounded-lg px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
                     title="Reset stopwatch"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -240,7 +254,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
               <button
                 type="button"
                 onClick={() => enterFocusMode(timer.timer_key)}
-                className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="btn-press rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 title="Focus Mode"
               >
                 <Maximize2 className="h-3 w-3" />
@@ -252,7 +266,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
             <button
               type="button"
               onClick={() => requestTaskToggle(task)}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="btn-press inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <RotateCcw className="h-3 w-3" />
               Undo
@@ -264,7 +278,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
               href={leetcodeUrl.trim()}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="btn-press inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               LeetCode
               <ExternalLink className="h-3 w-3" />
@@ -274,7 +288,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="btn-press rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             aria-label="Toggle question fields"
           >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -283,7 +297,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
       </div>
 
       {expanded && (
-        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4">
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {!isRevision && (
               <div>
@@ -403,9 +417,11 @@ export const DsaPage: React.FC = () => {
 
   if (!dayData) return null;
 
+  const meta = getSubjectMeta("dsa");
   const dsaSubject = dayData.subjects.find((s) => s.key === "dsa");
   const dsaTargetMin = dsaSubject?.daily_target_minutes ?? 150;
   const dsaStudiedSec = liveSubjectSeconds["dsa"] || 0;
+  const targetPct = Math.min(100, Math.round((dsaStudiedSec / (dsaTargetMin * 60)) * 100));
 
   const newQuestions = dayData.tasks.filter((t) => t.task_type === "dsa_new");
   const revisionTask = dayData.tasks.find((t) => t.task_type === "dsa_revision");
@@ -422,25 +438,39 @@ export const DsaPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-            DSA Tracker
-          </h1>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Daily target: {dsaTargetMin} minutes (2.5 hours) · Quick-complete (25m each) or use each question&apos;s stopwatch.
-          </p>
+      <PageHeader
+        eyebrow="Subject Tracker"
+        icon={<SubjectIconBadge subjectKey="dsa" size="lg" />}
+        title="DSA Tracker"
+        description={`Daily target: ${dsaTargetMin} minutes (2.5 hours) · Quick-complete (25m each) or use each question's stopwatch.`}
+        actions={
+          <div className="tracker-card px-4 py-2.5 text-right">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Studied Today
+            </div>
+            <div className="font-mono-tabular mt-0.5 text-lg font-semibold text-[var(--text-primary)]">
+              {formatDurationShort(dsaStudiedSec)}{" "}
+              <span className="text-xs font-normal text-[var(--text-muted)]">
+                / {dsaTargetMin}m ({targetPct}%)
+              </span>
+            </div>
+          </div>
+        }
+      />
+
+      {/* Daily Progress Strip */}
+      <div className="tracker-card p-4">
+        <div className="mb-2 flex items-center justify-between text-xs">
+          <span className="font-medium text-[var(--text-secondary)]">Daily DSA Target Progress</span>
+          <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+            {targetPct}%
+          </span>
         </div>
-        <div className="text-right">
-          <div className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-            Studied Today
-          </div>
-          <div className="font-mono-tabular text-lg font-semibold text-[var(--text-primary)]">
-            {formatDurationShort(dsaStudiedSec)}{" "}
-            <span className="text-xs font-normal text-[var(--text-muted)]">
-              / {dsaTargetMin}m
-            </span>
-          </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${meta.barClass}`}
+            style={{ width: `${targetPct}%` }}
+          />
         </div>
       </div>
 
@@ -455,15 +485,15 @@ export const DsaPage: React.FC = () => {
       {/* New Questions Section */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
             New Questions
           </h2>
-          <span className="text-xs text-[var(--text-muted)]">
+          <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
             {newQuestions.filter((q) => q.status === "completed").length} / {newQuestions.length} done
           </span>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {newQuestions.map((task) => (
             <DsaQuestionRow key={task.id} task={task} />
           ))}
@@ -472,16 +502,21 @@ export const DsaPage: React.FC = () => {
 
       {/* Revision Question Section */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5">
-          <div>
-            <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Daily Random Revision Topic
+        <div className="tracker-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-indigo-500/20 bg-indigo-500/10 text-indigo-500">
+              <Sparkles className="h-4 w-4" />
             </div>
-            <div className="mt-0.5 text-sm font-semibold text-[var(--text-primary)]">
-              Today&apos;s Random Revision Topic:{" "}
-              <span className="text-indigo-500">
-                {dayData.revision_topic || "Arrays"}
-              </span>
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                Daily Random Revision Topic
+              </div>
+              <div className="mt-0.5 text-sm font-semibold text-[var(--text-primary)]">
+                Today&apos;s Random Revision Topic:{" "}
+                <span className="text-indigo-500">
+                  {dayData.revision_topic || "Arrays"}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -489,7 +524,7 @@ export const DsaPage: React.FC = () => {
             type="button"
             disabled={regenerating}
             onClick={handleRegenerate}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
+            className="btn-press inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${regenerating ? "animate-spin" : ""}`} />
             Regenerate Topic
@@ -499,7 +534,7 @@ export const DsaPage: React.FC = () => {
         {revisionTask && <DsaQuestionRow task={revisionTask} isRevision />}
 
         {revHistory.length > 0 && (
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2.5">
+          <div className="tracker-card p-4 space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               DSA Revision History
             </h3>
@@ -507,13 +542,13 @@ export const DsaPage: React.FC = () => {
               {revHistory.slice(0, 10).map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-[var(--text-primary)]">
                       {formatDisplayDate(item.revision_date)}
                     </span>
-                    <span className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
+                    <span className="rounded-md bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
                       {item.topic}
                     </span>
                     {item.question_name && (
@@ -524,7 +559,12 @@ export const DsaPage: React.FC = () => {
                     )}
                   </div>
                   {item.difficulty && (
-                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                        DIFFICULTY_STYLES[item.difficulty] ||
+                        "bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-subtle)]"
+                      }`}
+                    >
                       {item.difficulty}
                     </span>
                   )}
