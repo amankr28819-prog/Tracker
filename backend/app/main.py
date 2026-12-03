@@ -441,7 +441,7 @@ def get_heatmap(year: Optional[int] = Query(default=None)):
             coins,
             year=year,
             today_str=today_str,
-            default_target_minutes=int(settings["daily_target_minutes"] or 360),
+            default_target_minutes=int(settings["daily_target_minutes"] or 405),
         )
 
 
@@ -460,7 +460,7 @@ def get_personal_best():
             breakdown["total_by_date"],
             today_str,
             int(settings["score_min_minutes"] or 60),
-            int(settings["daily_target_minutes"] or 360),
+            int(settings["daily_target_minutes"] or 405),
         )
         consistency = compute_consistency_and_streaks(
             conn,
@@ -469,7 +469,7 @@ def get_personal_best():
             start_str,
             int(settings["streak_min_minutes"] or 60),
             int(settings["weekly_consistency_min_minutes"] or 60),
-            int(settings["daily_target_minutes"] or 360),
+            int(settings["daily_target_minutes"] or 405),
         )
         return {
             "records": compute_personal_bests(

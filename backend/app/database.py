@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from .time_utils import DEFAULT_START_DATE, DEFAULT_TIMEZONE, utc_now_iso
+from .time_utils import DEFAULT_START_DATE, DEFAULT_TIMEZONE, local_today_str, utc_now_iso
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "tracker.db"
@@ -55,7 +55,7 @@ DEFAULT_SUBJECTS = [
     ("dsa", "Data Structures & Algorithms", "DSA", 150, 1, 1),
     ("deep_learning", "Deep Learning", "Deep Learning", 90, 1, 2),
     ("advanced_ml", "Advanced Machine Learning", "Advanced ML", 45, 1, 3),
-    ("sql", "SQL", "SQL", 45, 1, 4),
+    ("sql", "SQL", "SQL", 90, 1, 4),
     ("english", "English Speaking", "English", 30, 1, 5),
 ]
 
@@ -110,7 +110,7 @@ def init_db() -> None:
                 user_name TEXT NOT NULL DEFAULT 'Aman',
                 semester_start_date TEXT DEFAULT '2027-01-08',
                 start_date TEXT NOT NULL DEFAULT '2026-12-03',
-                daily_target_minutes INTEGER NOT NULL DEFAULT 360,
+                daily_target_minutes INTEGER NOT NULL DEFAULT 405,
                 auto_sync_daily_target INTEGER NOT NULL DEFAULT 1,
                 dsa_new_question_minutes INTEGER NOT NULL DEFAULT 25,
                 dsa_revision_minutes INTEGER NOT NULL DEFAULT 50,
@@ -312,6 +312,10 @@ def init_db() -> None:
 
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                key TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_daily_tasks_date ON daily_tasks(date);
             CREATE INDEX IF NOT EXISTS idx_study_sessions_date ON study_sessions(study_date);
             CREATE INDEX IF NOT EXISTS idx_study_sessions_task_id ON study_sessions(task_id);
@@ -328,6 +332,7 @@ def init_db() -> None:
         )
 
         seed_defaults(conn)
+        _apply_data_migrations(conn)
 
 
 def seed_defaults(conn: sqlite3.Connection) -> None:
@@ -339,7 +344,7 @@ def seed_defaults(conn: sqlite3.Connection) -> None:
             streak_min_minutes, weekly_consistency_min_minutes, score_min_minutes,
             timezone, theme, daily_reminder_enabled, daily_reminder_time,
             sql_auto_disable_after_10_days
-        ) VALUES (1, 'Aman', ?, ?, 360, 1, 25, 50, 60, 60, 60, ?, 'dark', 0, '20:00', 1)
+        ) VALUES (1, 'Aman', ?, ?, 405, 1, 25, 50, 60, 60, 60, ?, 'dark', 0, '20:00', 1)
         """,
         (DEFAULT_SEMESTER_START_DATE, DEFAULT_START_DATE, DEFAULT_TIMEZONE),
     )
@@ -377,3 +382,72 @@ def seed_defaults(conn: sqlite3.Connection) -> None:
             """,
             (timer_key, subject_key, task_key, backlog_item_id, label, now_iso),
         )
+
+
+def _apply_data_migrations(conn: sqlite3.Connection) -> None:
+    """Apply idempotent non-destructive upgrades for existing databases."""
+    migration_key = "sql_90_total_405_v1"
+    already_applied = conn.execute(
+        "SELECT 1 FROM schema_migrations WHERE key = ?",
+        (migration_key,),
+    ).fetchone()
+    if already_applied:
+        return
+
+    conn.execute(
+        """
+        UPDATE subjects
+        SET daily_target_minutes = 90
+        WHERE key = 'sql' AND daily_target_minutes = 45
+        """
+    )
+    conn.execute(
+        """
+        UPDATE settings
+        SET daily_target_minutes = 405
+        WHERE id = 1 AND daily_target_minutes = 360
+        """
+    )
+
+    settings_row = conn.execute(
+        "SELECT timezone, auto_sync_daily_target, daily_target_minutes FROM settings WHERE id = 1"
+    ).fetchone()
+    tz_name = (settings_row["timezone"] if settings_row else None) or DEFAULT_TIMEZONE
+    today_str = local_today_str(tz_name)
+
+    sql_row = conn.execute(
+        "SELECT daily_target_minutes FROM subjects WHERE key = 'sql'"
+    ).fetchone()
+    if sql_row and int(sql_row["daily_target_minutes"]) == 90:
+        conn.execute(
+            """
+            UPDATE daily_tasks
+            SET title = 'SQL — Session (90 minutes)', target_minutes = 90
+            WHERE date = ? AND task_key = 'sql_s1' AND status = 'pending' AND target_minutes = 45
+            """,
+            (today_str,),
+        )
+
+    if settings_row and int(settings_row["auto_sync_daily_target"]) == 1:
+        has_today_sql_task = conn.execute(
+            "SELECT 1 FROM daily_tasks WHERE date = ? AND task_key = 'sql_s1'",
+            (today_str,),
+        ).fetchone()
+        if has_today_sql_task:
+            enabled_sum_row = conn.execute(
+                "SELECT COALESCE(SUM(daily_target_minutes), 0) AS total FROM subjects WHERE enabled = 1"
+            ).fetchone()
+            synced_total = int(enabled_sum_row["total"] if enabled_sum_row else 405)
+            conn.execute(
+                """
+                UPDATE daily_summaries
+                SET daily_target_minutes = ?
+                WHERE date = ? AND daily_target_minutes = 360
+                """,
+                (synced_total, today_str),
+            )
+
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (key, applied_at) VALUES (?, ?)",
+        (migration_key, utc_now_iso()),
+    )

@@ -102,7 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 Tracker
               </div>
               <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                Study Logbook
+                Personal Study Tracker
               </div>
             </div>
           )}

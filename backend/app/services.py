@@ -1527,7 +1527,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         by_date,
         today_str,
         int(settings["score_min_minutes"] or 60),
-        int(settings["daily_target_minutes"] or 360),
+        int(settings["daily_target_minutes"] or 405),
     )
     consistency_summary = compute_consistency_and_streaks(
         conn,
@@ -1536,7 +1536,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         start_str,
         int(settings["streak_min_minutes"] or 60),
         int(settings["weekly_consistency_min_minutes"] or 60),
-        int(settings["daily_target_minutes"] or 360),
+        int(settings["daily_target_minutes"] or 405),
     )
     msg_idx = date.fromisoformat(target_date).toordinal() % len(MOTIVATIONAL_MESSAGES)
     semester_period = "semester4" if target_date >= sem_date_str else "holiday"
@@ -2080,7 +2080,7 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         by_date,
         today_str,
         int(settings["score_min_minutes"] or 60),
-        int(settings["daily_target_minutes"] or 360),
+        int(settings["daily_target_minutes"] or 405),
     )
 
     summaries = {

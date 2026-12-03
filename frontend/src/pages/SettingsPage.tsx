@@ -31,7 +31,7 @@ export const SettingsPage: React.FC = () => {
   const [userName, setUserName] = useState("Aman");
   const [semesterDate, setSemesterDate] = useState("");
   const [autoSyncTarget, setAutoSyncTarget] = useState(true);
-  const [dailyTargetMin, setDailyTargetMin] = useState(360);
+  const [dailyTargetMin, setDailyTargetMin] = useState(405);
   const [dsaNewQMin, setDsaNewQMin] = useState(25);
   const [dsaRevisionMin, setDsaRevisionMin] = useState(50);
   const [streakMin, setStreakMin] = useState(60);
@@ -144,7 +144,7 @@ export const SettingsPage: React.FC = () => {
         semester_start_date: semesterDate || null,
         clear_semester_start_date: !semesterDate,
         auto_sync_daily_target: autoSyncTarget,
-        daily_target_minutes: Number(dailyTargetMin) || 360,
+        daily_target_minutes: Number(dailyTargetMin) || 405,
         dsa_new_question_minutes: Number(dsaNewQMin) || 25,
         dsa_revision_minutes: Number(dsaRevisionMin) || 50,
         streak_min_minutes: Number(streakMin) || 60,
@@ -302,7 +302,7 @@ export const SettingsPage: React.FC = () => {
               Daily Study Targets &amp; Subjects
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Default schedule totals 360 minutes (6 hours) with SQL active.
+              Default schedule totals 405 minutes (6 hours 45 minutes) with SQL active.
             </p>
           </div>
         </div>

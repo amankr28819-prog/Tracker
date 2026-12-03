@@ -28,7 +28,7 @@ def test_1_semester_countdown_from_dec3_to_jan8(client: TestClient):
 
     assert data["semester_start_date"] == "2027-01-08"
     assert data["days_until_sem4"] == 36
-    assert data["daily_target_minutes"] == 360
+    assert data["daily_target_minutes"] == 405
     assert data["total_holiday_days"] == 36
 
     # After semester starts (e.g. 2027-01-10), countdown should never show negative in UI logic
@@ -302,13 +302,16 @@ def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(clien
     # Verify default DSA Revision is 50m (4*25 + 50 = 150m DSA)
     assert client.get("/api/settings").json()["dsa_revision_minutes"] == 50
 
-    # Complete all today's tasks (4*25 + 50 + 90 + 45 + 45 + 30 = 360m = 6h)
+    # Complete all today's tasks (4*25 + 50 + 90 + 45 + 90 + 30 = 405m = 6h 45m)
     day = client.get("/api/day/today").json()
-    assert sum(t["target_minutes"] for t in day["tasks"]) == 360
+    sql_task = next(t for t in day["tasks"] if t["task_key"] == "sql_s1")
+    assert sql_task["target_minutes"] == 90
+    assert "90 minutes" in sql_task["title"]
+    assert sum(t["target_minutes"] for t in day["tasks"]) == 405
     for t in day["tasks"]:
         assert client.patch(f"/api/tasks/{t['id']}", json={"status": "completed"}).status_code == 200
 
-    # Add 60 minutes extra DSA study for today -> 420m = 7h (116.7%)
+    # Add 60 minutes extra DSA study for today -> 465m = 7h 45m (114.8%)
     extra = client.post(
         "/api/extra-study",
         json={
@@ -322,10 +325,13 @@ def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(clien
     extra_id = extra.json()["id"]
 
     day_after = client.get("/api/day/today").json()
-    assert day_after["checklist_seconds"] == 360 * 60
+    assert day_after["checklist_seconds"] == 405 * 60
     assert day_after["extra_seconds"] == 3600
-    assert day_after["studied_seconds"] == 420 * 60
-    assert day_after["progress_percent"] > 100.0
+    assert day_after["studied_seconds"] == 465 * 60
+    assert day_after["remaining_seconds"] == 0
+    assert day_after["progress_percent"] == 114.8
+    assert day_after["coin_summary"]["total_coins"] == 7
+    assert day_after["coin_summary"]["remaining_minutes_toward_next"] == 45
     # Daily Study Score remains capped at <= 100 even when extra study exceeds 100%
     assert 0.0 <= day_after["daily_score"]["today_score"] <= 100.0
 
@@ -340,7 +346,7 @@ def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(clien
         },
     )
     assert past_extra.status_code == 200
-    assert client.get("/api/day/today").json()["studied_seconds"] == 420 * 60
+    assert client.get("/api/day/today").json()["studied_seconds"] == 465 * 60
     assert client.get("/api/day/2026-12-01").json()["studied_seconds"] == 45 * 60
 
     # Edit today's extra entry to 90 minutes, then verify analytics filters
@@ -480,3 +486,57 @@ def test_journal_heatmap_personal_best_backlog_age_backups_and_exports(
 
     # Delete Journal Entry
     assert client.delete(f"/api/journal/{jid}").status_code == 200
+
+
+def test_safe_migration_sql_90_total_405_preserves_history(client: TestClient):
+    from app import database
+
+    # Simulate an existing pre-migration DB state (SQL=45, settings=360, historical row=360)
+    with database.db_session() as conn:
+        conn.execute("DELETE FROM schema_migrations WHERE key = 'sql_90_total_405_v1'")
+        conn.execute("UPDATE subjects SET daily_target_minutes = 45 WHERE key = 'sql'")
+        conn.execute("UPDATE settings SET daily_target_minutes = 360 WHERE id = 1")
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO daily_summaries (date, daily_target_minutes, revision_topic, notes, created_at)
+            VALUES ('2026-12-01', 360, 'Arrays', 'Historical note', '2026-12-01T10:00:00Z')
+            """
+        )
+        conn.execute(
+            """
+            UPDATE daily_summaries SET daily_target_minutes = 360 WHERE date = '2026-12-03'
+            """
+        )
+        conn.execute(
+            """
+            UPDATE daily_tasks
+            SET title = 'SQL — Session (45 minutes)', target_minutes = 45, status = 'pending'
+            WHERE date = '2026-12-03' AND task_key = 'sql_s1'
+            """
+        )
+
+    database.init_db()
+
+    with database.db_session() as conn:
+        sql_target = conn.execute(
+            "SELECT daily_target_minutes FROM subjects WHERE key = 'sql'"
+        ).fetchone()[0]
+        settings_target = conn.execute(
+            "SELECT daily_target_minutes FROM settings WHERE id = 1"
+        ).fetchone()[0]
+        past_target = conn.execute(
+            "SELECT daily_target_minutes FROM daily_summaries WHERE date = '2026-12-01'"
+        ).fetchone()[0]
+        today_target = conn.execute(
+            "SELECT daily_target_minutes FROM daily_summaries WHERE date = '2026-12-03'"
+        ).fetchone()[0]
+        today_sql_task = conn.execute(
+            "SELECT title, target_minutes FROM daily_tasks WHERE date = '2026-12-03' AND task_key = 'sql_s1'"
+        ).fetchone()
+
+    assert sql_target == 90
+    assert settings_target == 405
+    assert past_target == 360  # Historical record preserved
+    assert today_target == 405
+    assert today_sql_task["target_minutes"] == 90
+    assert "90 minutes" in today_sql_task["title"]

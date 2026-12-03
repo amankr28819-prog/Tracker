@@ -1,4 +1,4 @@
-# Tracker — Personal Study Logbook
+# Tracker — Personal Study Tracker
 
 A personal study-tracking dashboard built for tracking Semester 4 holiday preparation without AI suggestions or auto-generated plans. You decide what to study; Tracker provides checklists, persistent real-time timers, automatic backlog rollover, daily history, and analytics.
 
@@ -9,7 +9,7 @@ A personal study-tracking dashboard built for tracking Semester 4 holiday prepar
 
 ## Features
 
-- **Dashboard:** Personalized greeting, Semester 4 countdown, daily study target progress (`360m / 6h` default), live timer totals, study streak, and daily notes.
+- **Dashboard:** Personalized greeting, Semester 4 countdown, daily study target progress (`405m / 6h 45m` default), live timer totals, study streak, and daily notes.
 - **DSA Tracker:** 4 daily New Question checklists + 1 daily Random Revision Topic (persisted per day, regenerable on demand), manual question metadata, and dedicated persistent DSA timer.
 - **Deep Learning Tracker:** Two 45-minute daily sessions + manual progress log for the 84-video CampusX playlist.
 - **Advanced ML, SQL & English Trackers:** Dedicated daily checklists and timers, including a 10-day SQL progress counter that automatically steps down after Day 10 unless overridden in Settings.

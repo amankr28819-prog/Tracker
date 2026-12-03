@@ -27,7 +27,7 @@ const META: Record<
   },
   sql: {
     title: "SQL Tracker",
-    subtitle: "45 minutes every day until 8 January 2027 (Semester 4).",
+    subtitle: "90 minutes (1 hour 30 minutes) every day until 8 January 2027 (Semester 4).",
     taskKey: "sql_s1",
     timerKey: "sql",
     completeLabel: "Complete Session",
@@ -47,7 +47,12 @@ export const SimpleSubjectPage: React.FC<SimpleSubjectPageProps> = ({ subjectKey
 
   const meta = META[subjectKey];
   const subj = dayData.subjects.find((s) => s.key === subjectKey);
-  const targetMin = subj?.daily_target_minutes ?? 45;
+  const defaultTargetBySubject: Record<string, number> = {
+    advanced_ml: 45,
+    sql: 90,
+    english: 30,
+  };
+  const targetMin = subj?.daily_target_minutes ?? defaultTargetBySubject[subjectKey] ?? 45;
   const studiedSec = liveSubjectSeconds[subjectKey] || 0;
   const task = dayData.tasks.find((t) => t.task_key === meta.taskKey);
 
