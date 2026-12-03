@@ -105,9 +105,7 @@ export const HistoryPage: React.FC = () => {
                       {formatDurationShort(d.total_seconds)}
                     </div>
                     <div className="text-[10px] text-[var(--text-muted)]">
-                      {d.extra_seconds > 0
-                        ? `+${formatDurationShort(d.extra_seconds)} extra`
-                        : `${d.dsa_completed} DSA Qs`}
+                      Score {d.daily_score} · +{d.coins_earned}c{d.has_journal ? " · Journal" : ""}
                     </div>
                   </div>
                 </button>
@@ -183,6 +181,18 @@ export const HistoryPage: React.FC = () => {
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-4 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-secondary)]">
+                    <span>
+                      Daily Score:{" "}
+                      <strong className="text-indigo-500">
+                        {detail.daily_score.score} / 100
+                      </strong>
+                    </span>
+                    <span>
+                      Coins Earned:{" "}
+                      <strong className="text-amber-500">
+                        +{detail.coin_summary.coins_earned_on_date}
+                      </strong>
+                    </span>
                     <span>
                       Revision Topic:{" "}
                       <strong className="text-[var(--text-primary)]">
@@ -318,6 +328,49 @@ export const HistoryPage: React.FC = () => {
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {/* Linked Journal Entries */}
+                {detail.journal_entries.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Study Journal Reflection
+                    </h3>
+                    {detail.journal_entries.map((j) => (
+                      <div key={j.id} className="space-y-1.5 text-xs text-[var(--text-secondary)]">
+                        {j.studied_text && (
+                          <div>
+                            <strong className="text-[var(--text-primary)]">Studied:</strong>{" "}
+                            {j.studied_text}
+                          </div>
+                        )}
+                        {j.understood_text && (
+                          <div>
+                            <strong className="text-[var(--text-primary)]">Understood:</strong>{" "}
+                            {j.understood_text}
+                          </div>
+                        )}
+                        {j.difficult_text && (
+                          <div>
+                            <strong className="text-[var(--text-primary)]">Difficult:</strong>{" "}
+                            {j.difficult_text}
+                          </div>
+                        )}
+                        {j.revise_text && (
+                          <div>
+                            <strong className="text-[var(--text-primary)]">To Revise:</strong>{" "}
+                            {j.revise_text}
+                          </div>
+                        )}
+                        {j.general_notes && (
+                          <div>
+                            <strong className="text-[var(--text-primary)]">Notes:</strong>{" "}
+                            {j.general_notes}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
 

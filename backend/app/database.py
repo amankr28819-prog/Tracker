@@ -10,6 +10,7 @@ from .time_utils import DEFAULT_START_DATE, DEFAULT_TIMEZONE, utc_now_iso
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "tracker.db"
+DEFAULT_BACKUP_DIR = BASE_DIR / "backups"
 DEFAULT_SEMESTER_START_DATE = "2027-01-08"
 
 
@@ -18,6 +19,13 @@ def get_db_path() -> Path:
     if env_path:
         return Path(env_path)
     return DEFAULT_DB_PATH
+
+
+def get_backup_dir() -> Path:
+    env_dir = os.environ.get("TRACKER_BACKUP_DIR")
+    if env_dir:
+        return Path(env_dir)
+    return DEFAULT_BACKUP_DIR
 
 
 def get_connection() -> sqlite3.Connection:
@@ -61,7 +69,7 @@ DEFAULT_TOPICS = [
     "Stack",
     "Queue",
     "Trees",
-    "Binary Search Trees",
+    "BST",
     "Graphs",
     "Dynamic Programming",
     "Greedy",
@@ -78,11 +86,11 @@ DEFAULT_TIMERS = [
     ("dsa_q2", "dsa", "dsa_q2", None, "New DSA Question 2"),
     ("dsa_q3", "dsa", "dsa_q3", None, "New DSA Question 3"),
     ("dsa_q4", "dsa", "dsa_q4", None, "New DSA Question 4"),
-    ("dsa_revision", "dsa", "dsa_revision", None, "DSA Revision Question"),
-    ("dl_s1", "deep_learning", "dl_s1", None, "Deep Learning — Session 1"),
-    ("dl_s2", "deep_learning", "dl_s2", None, "Deep Learning — Session 2"),
-    ("advanced_ml", "advanced_ml", "aml_s1", None, "Advanced ML — Session"),
-    ("sql", "sql", "sql_s1", None, "SQL — Session"),
+    ("dsa_revision", "dsa", "dsa_revision", None, "DSA Revision"),
+    ("dl_s1", "deep_learning", "dl_s1", None, "Deep Learning Session 1"),
+    ("dl_s2", "deep_learning", "dl_s2", None, "Deep Learning Session 2"),
+    ("advanced_ml", "advanced_ml", "aml_s1", None, "Advanced ML Session"),
+    ("sql", "sql", "sql_s1", None, "SQL Session"),
     ("english", "english", "eng_s1", None, "English Speaking Practice"),
 ]
 
@@ -104,8 +112,11 @@ def init_db() -> None:
                 start_date TEXT NOT NULL DEFAULT '2026-12-03',
                 daily_target_minutes INTEGER NOT NULL DEFAULT 360,
                 auto_sync_daily_target INTEGER NOT NULL DEFAULT 1,
-                dsa_revision_minutes INTEGER NOT NULL DEFAULT 25,
+                dsa_new_question_minutes INTEGER NOT NULL DEFAULT 25,
+                dsa_revision_minutes INTEGER NOT NULL DEFAULT 50,
                 streak_min_minutes INTEGER NOT NULL DEFAULT 60,
+                weekly_consistency_min_minutes INTEGER NOT NULL DEFAULT 60,
+                score_min_minutes INTEGER NOT NULL DEFAULT 60,
                 timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
                 theme TEXT NOT NULL DEFAULT 'dark',
                 daily_reminder_enabled INTEGER NOT NULL DEFAULT 0,
@@ -161,10 +172,23 @@ def init_db() -> None:
                 is_revision INTEGER NOT NULL DEFAULT 0,
                 topic TEXT NOT NULL DEFAULT '',
                 question_name TEXT NOT NULL DEFAULT '',
+                leetcode_number TEXT NOT NULL DEFAULT '',
                 leetcode_url TEXT NOT NULL DEFAULT '',
                 difficulty TEXT NOT NULL DEFAULT '',
                 time_spent_minutes INTEGER NOT NULL DEFAULT 0,
                 notes TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS dsa_revision_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                revision_date TEXT NOT NULL UNIQUE,
+                topic TEXT NOT NULL,
+                question_name TEXT NOT NULL DEFAULT '',
+                leetcode_number TEXT NOT NULL DEFAULT '',
+                leetcode_url TEXT NOT NULL DEFAULT '',
+                difficulty TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS backlog_items (
@@ -175,6 +199,7 @@ def init_db() -> None:
                 task_title TEXT NOT NULL,
                 original_target_minutes INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
+                carry_forward_count INTEGER NOT NULL DEFAULT 0,
                 completion_mode TEXT,
                 credited_seconds INTEGER NOT NULL DEFAULT 0,
                 resolved_date TEXT,
@@ -230,13 +255,39 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS study_journal_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_date TEXT NOT NULL,
+                studied_text TEXT NOT NULL DEFAULT '',
+                understood_text TEXT NOT NULL DEFAULT '',
+                difficult_text TEXT NOT NULL DEFAULT '',
+                revise_text TEXT NOT NULL DEFAULT '',
+                improve_text TEXT NOT NULL DEFAULT '',
+                general_notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS backup_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL UNIQUE,
+                backup_type TEXT NOT NULL DEFAULT 'manual',
+                size_bytes INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
             """
         )
 
-        # Safe migrations for pre-existing local databases
-        _ensure_column(conn, "settings", "dsa_revision_minutes", "INTEGER NOT NULL DEFAULT 25")
+        # Safe non-destructive migrations
+        _ensure_column(conn, "settings", "dsa_new_question_minutes", "INTEGER NOT NULL DEFAULT 25")
+        _ensure_column(conn, "settings", "dsa_revision_minutes", "INTEGER NOT NULL DEFAULT 50")
+        _ensure_column(conn, "settings", "weekly_consistency_min_minutes", "INTEGER NOT NULL DEFAULT 60")
+        _ensure_column(conn, "settings", "score_min_minutes", "INTEGER NOT NULL DEFAULT 60")
         _ensure_column(conn, "daily_tasks", "completion_mode", "TEXT")
         _ensure_column(conn, "daily_tasks", "credited_seconds", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "dsa_questions", "leetcode_number", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "backlog_items", "carry_forward_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "backlog_items", "completion_mode", "TEXT")
         _ensure_column(conn, "backlog_items", "credited_seconds", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(
@@ -272,6 +323,7 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_backlog_status ON backlog_items(status);
             CREATE INDEX IF NOT EXISTS idx_dsa_questions_date ON dsa_questions(date);
             CREATE INDEX IF NOT EXISTS idx_manual_study_date ON manual_study_entries(study_date);
+            CREATE INDEX IF NOT EXISTS idx_journal_entry_date ON study_journal_entries(entry_date);
             """
         )
 
@@ -283,14 +335,15 @@ def seed_defaults(conn: sqlite3.Connection) -> None:
         """
         INSERT OR IGNORE INTO settings (
             id, user_name, semester_start_date, start_date, daily_target_minutes,
-            auto_sync_daily_target, dsa_revision_minutes, streak_min_minutes, timezone, theme,
-            daily_reminder_enabled, daily_reminder_time, sql_auto_disable_after_10_days
-        ) VALUES (1, 'Aman', ?, ?, 360, 1, 25, 60, ?, 'dark', 0, '20:00', 1)
+            auto_sync_daily_target, dsa_new_question_minutes, dsa_revision_minutes,
+            streak_min_minutes, weekly_consistency_min_minutes, score_min_minutes,
+            timezone, theme, daily_reminder_enabled, daily_reminder_time,
+            sql_auto_disable_after_10_days
+        ) VALUES (1, 'Aman', ?, ?, 360, 1, 25, 50, 60, 60, 60, ?, 'dark', 0, '20:00', 1)
         """,
         (DEFAULT_SEMESTER_START_DATE, DEFAULT_START_DATE, DEFAULT_TIMEZONE),
     )
 
-    # Ensure existing unconfigured settings receive the default 8 January 2027 semester start date
     conn.execute(
         "UPDATE settings SET semester_start_date = ? WHERE id = 1 AND semester_start_date IS NULL",
         (DEFAULT_SEMESTER_START_DATE,),

@@ -1,40 +1,34 @@
 import React from "react";
 import {
   Archive,
+  Award,
   BarChart3,
-  Brain,
-  Code2,
-  Cpu,
-  Database,
+  BookOpenText,
+  CalendarDays,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Flame,
   History,
   LayoutDashboard,
   Maximize2,
-  MessageSquare,
   Pause,
   Play,
   Settings,
   X,
 } from "lucide-react";
 import { useStudy } from "../context/StudyContext";
+import type { NavPage } from "../types";
 import { formatHMS, getLiveTimerSeconds } from "../utils/time";
-
-export type NavPage =
-  | "dashboard"
-  | "dsa"
-  | "deep_learning"
-  | "advanced_ml"
-  | "sql"
-  | "english"
-  | "backlog"
-  | "analytics"
-  | "history"
-  | "settings";
 
 interface SidebarProps {
   activePage: NavPage;
   onSelectPage: (page: NavPage) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -42,6 +36,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectPage,
   mobileOpen,
   onCloseMobile,
+  collapsed,
+  onToggleCollapse,
 }) => {
   const { dayData, nowMs, timerAction, enterFocusMode } = useStudy();
 
@@ -50,70 +46,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
     dayData?.timers.find((t) => t.status === "paused") ||
     null;
 
-  const isSubjectEnabled = (key: string) => {
-    const subj = dayData?.subjects.find((s) => s.key === key);
-    return subj ? subj.enabled : true;
-  };
-
-  const navGroups: Array<{
-    title: string;
-    items: Array<{ id: NavPage; label: string; icon: React.ReactNode; badge?: number; hidden?: boolean }>;
+  const navItems: Array<{
+    id: NavPage;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    matches?: NavPage[];
   }> = [
+    { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4 shrink-0" /> },
     {
-      title: "Overview",
-      items: [
-        { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4" /> },
-        {
-          id: "backlog",
-          label: "Backlog",
-          icon: <Archive className="h-4 w-4" />,
-          badge: dayData?.backlog_pending_count || 0,
-        },
-      ],
+      id: "checklist",
+      label: "Daily Checklist",
+      icon: <CheckSquare className="h-4 w-4 shrink-0" />,
+      matches: ["checklist", "dsa", "deep_learning", "advanced_ml", "sql", "english"],
     },
     {
-      title: "Subjects",
-      items: [
-        {
-          id: "dsa",
-          label: "DSA",
-          icon: <Code2 className="h-4 w-4" />,
-          hidden: !isSubjectEnabled("dsa"),
-        },
-        {
-          id: "deep_learning",
-          label: "Deep Learning",
-          icon: <Brain className="h-4 w-4" />,
-          hidden: !isSubjectEnabled("deep_learning"),
-        },
-        {
-          id: "advanced_ml",
-          label: "Advanced ML",
-          icon: <Cpu className="h-4 w-4" />,
-          hidden: !isSubjectEnabled("advanced_ml"),
-        },
-        {
-          id: "sql",
-          label: "SQL",
-          icon: <Database className="h-4 w-4" />,
-          hidden: !isSubjectEnabled("sql"),
-        },
-        {
-          id: "english",
-          label: "English Speaking",
-          icon: <MessageSquare className="h-4 w-4" />,
-          hidden: !isSubjectEnabled("english"),
-        },
-      ],
+      id: "backlog",
+      label: "Backlog",
+      icon: <Archive className="h-4 w-4 shrink-0" />,
+      badge: dayData?.backlog_pending_count || 0,
     },
-    {
-      title: "Records",
-      items: [
-        { id: "analytics", label: "Analytics", icon: <BarChart3 className="h-4 w-4" /> },
-        { id: "history", label: "History", icon: <History className="h-4 w-4" /> },
-        { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
-      ],
-    },
+    { id: "analytics", label: "Analytics", icon: <BarChart3 className="h-4 w-4 shrink-0" /> },
+    { id: "heatmap", label: "Study Heatmap", icon: <Flame className="h-4 w-4 shrink-0" /> },
+    { id: "calendar", label: "Calendar", icon: <CalendarDays className="h-4 w-4 shrink-0" /> },
+    { id: "history", label: "History", icon: <History className="h-4 w-4 shrink-0" /> },
+    { id: "journal", label: "Study Journal", icon: <BookOpenText className="h-4 w-4 shrink-0" /> },
+    { id: "personal_best", label: "Personal Best", icon: <Award className="h-4 w-4 shrink-0" /> },
+    { id: "coins", label: "Coin History", icon: <Coins className="h-4 w-4 shrink-0" /> },
+    { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4 shrink-0" /> },
   ];
 
   const handleNav = (id: NavPage) => {
@@ -121,29 +81,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
-  const content = (
+  const renderContent = (isCollapsed: boolean) => (
     <div className="flex h-full flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]">
       {/* Brand Header with Custom Logo */}
-      <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-4">
+      <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-3">
         <button
           type="button"
           onClick={() => handleNav("dashboard")}
-          className="flex items-center gap-2.5 text-left"
+          className="flex items-center gap-2.5 text-left overflow-hidden"
+          title="Tracker Dashboard"
         >
           <img
             src="/logo.png"
             alt="Tracker Logo"
-            className="h-9 w-auto rounded-md bg-white/95 p-0.5 object-contain"
+            className="h-9 w-auto shrink-0 rounded-md bg-white/95 p-0.5 object-contain"
           />
-          <div>
-            <div className="text-sm font-semibold leading-none text-[var(--text-primary)]">
-              Tracker
+          {!isCollapsed && (
+            <div className="truncate">
+              <div className="text-sm font-semibold leading-none text-[var(--text-primary)]">
+                Tracker
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                Study Logbook
+              </div>
             </div>
-            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-              Sem 4 Study Log
-            </div>
-          </div>
+          )}
         </button>
+
         <button
           type="button"
           onClick={onCloseMobile}
@@ -152,54 +116,60 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <X className="h-4 w-4" />
         </button>
+
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="hidden rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
+          title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label="Toggle sidebar collapse"
+        >
+          {isCollapsed ? (
+            <ChevronRight className="h-4 w-4" />
+          ) : (
+            <ChevronLeft className="h-4 w-4" />
+          )}
+        </button>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        {navGroups.map((group) => {
-          const visibleItems = group.items.filter((item) => !item.hidden);
-          if (visibleItems.length === 0) return null;
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-0.5">
+        {navItems.map((item) => {
+          const isActive = item.matches
+            ? item.matches.includes(activePage)
+            : activePage === item.id;
           return (
-            <div key={group.title}>
-              <div className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                {group.title}
-              </div>
-              <div className="space-y-0.5">
-                {visibleItems.map((item) => {
-                  const isActive = activePage === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleNav(item.id)}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium transition ${
-                        isActive
-                          ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-[inset_2px_0_0_0_#6366f1]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <span className={isActive ? "text-indigo-500" : "text-[var(--text-muted)]"}>
-                          {item.icon}
-                        </span>
-                        {item.label}
-                      </span>
-                      {item.badge !== undefined && item.badge > 0 && (
-                        <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNav(item.id)}
+              title={isCollapsed ? item.label : undefined}
+              className={`flex w-full items-center ${
+                isCollapsed ? "justify-center px-2" : "justify-between px-2.5"
+              } rounded-lg py-2 text-[13px] font-medium transition ${
+                isActive
+                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)] shadow-[inset_2px_0_0_0_#6366f1]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className={isActive ? "text-indigo-500" : "text-[var(--text-muted)]"}>
+                  {item.icon}
+                </span>
+                {!isCollapsed && <span className="truncate">{item.label}</span>}
+              </span>
+              {!isCollapsed && item.badge !== undefined && item.badge > 0 && (
+                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                  {item.badge}
+                </span>
+              )}
+            </button>
           );
         })}
       </nav>
 
       {/* Active Timer Mini-Card */}
-      {activeOrPausedTimer && (
+      {activeOrPausedTimer && !isCollapsed && (
         <div className="mx-3 mb-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
@@ -255,12 +225,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <aside className="hidden w-60 shrink-0 lg:block">{content}</aside>
+      <aside
+        className={`hidden shrink-0 transition-all duration-200 lg:block ${
+          collapsed ? "w-16" : "w-60"
+        }`}
+      >
+        {renderContent(collapsed)}
+      </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div className="fixed inset-0 bg-black/50" onClick={onCloseMobile} />
-          <div className="relative z-10 w-64 max-w-[80vw]">{content}</div>
+          <div className="relative z-10 w-64 max-w-[80vw]">{renderContent(false)}</div>
         </div>
       )}
     </>

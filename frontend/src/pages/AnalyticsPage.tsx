@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { BarChart3, ChevronLeft, ChevronRight } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, Download } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -12,7 +12,12 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import type { AnalyticsPayload, AnalyticsRangeType, DayPayload } from "../types";
+import type {
+  AnalyticsPayload,
+  AnalyticsRangeType,
+  DayPayload,
+  SemesterPeriodFilter,
+} from "../types";
 import { formatDisplayDate, formatDurationShort } from "../utils/time";
 
 const SUBJECT_COLORS: Record<string, string> = {
@@ -47,6 +52,7 @@ function secToHours(sec: number): string {
 
 export const AnalyticsPage: React.FC = () => {
   const [rangeType, setRangeType] = useState<AnalyticsRangeType>("all");
+  const [period, setPeriod] = useState<SemesterPeriodFilter>("all");
   const [customStart, setCustomStart] = useState("2026-12-03");
   const [customEnd, setCustomEnd] = useState("2026-12-03");
   const [data, setData] = useState<AnalyticsPayload | null>(null);
@@ -63,6 +69,7 @@ export const AnalyticsPage: React.FC = () => {
       try {
         const res = await api.getAnalytics({
           rangeType,
+          period,
           startDate: rangeType === "custom" ? customStart : undefined,
           endDate: rangeType === "custom" ? customEnd : undefined,
         });
@@ -77,7 +84,7 @@ export const AnalyticsPage: React.FC = () => {
       }
     };
     load();
-  }, [rangeType, customStart, customEnd]);
+  }, [rangeType, period, customStart, customEnd]);
 
   const calendarMap = useMemo(() => {
     const map: Record<string, AnalyticsPayload["calendar"][number]> = {};
@@ -176,6 +183,38 @@ export const AnalyticsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+            {(
+              [
+                { value: "all", label: "All-Time" },
+                { value: "holiday", label: "Holiday" },
+                { value: "semester4", label: "Semester 4" },
+              ] as Array<{ value: SemesterPeriodFilter; label: string }>
+            ).map((p) => (
+              <button
+                key={p.value}
+                type="button"
+                onClick={() => setPeriod(p.value)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  period === p.value
+                    ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <a
+            href={api.exportUrl("analytics_json")}
+            download="tracker_analytics.json"
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export JSON
+          </a>
+
           <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
             {FILTER_OPTIONS.map((opt) => (
               <button
@@ -657,6 +696,100 @@ export const AnalyticsPage: React.FC = () => {
           )}
         </section>
       </div>
+
+      {/* Weekly Report Summary + Score & Consistency */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Weekly Report</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                {formatDisplayDate(data.weekly.start_date)} – {formatDisplayDate(data.weekly.end_date)}
+              </p>
+            </div>
+            {data.weekly.delta_vs_prev_week_percent !== null && (
+              <span
+                className={`rounded-md px-2 py-0.5 font-mono-tabular text-[11px] font-medium ${
+                  data.weekly.delta_vs_prev_week_percent >= 0
+                    ? "bg-emerald-500/10 text-emerald-500"
+                    : "bg-amber-500/10 text-amber-500"
+                }`}
+              >
+                {data.weekly.delta_vs_prev_week_percent >= 0 ? "+" : ""}
+                {data.weekly.delta_vs_prev_week_percent}% vs last week
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 text-xs">
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Weekly Total</div>
+              <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                {secToHours(data.weekly.total_seconds)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Avg Score</div>
+              <div className="font-mono-tabular font-semibold text-indigo-500">
+                {data.weekly.average_score} / 100
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Consistency</div>
+              <div className="font-mono-tabular font-semibold text-emerald-500">
+                {data.weekly.consistency_percent}%
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">DSA Qs / Rev</div>
+              <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                {data.weekly.completed_dsa_questions} / {data.weekly.completed_revisions}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Coins Earned</div>
+              <div className="font-mono-tabular font-semibold text-amber-500">
+                +{data.weekly.coins_earned}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Backlog Created / Done</div>
+              <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                {data.weekly.backlog_created} / {data.weekly.backlog_completed}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Daily Study Score History
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">{data.scores.formula}</p>
+          </div>
+          <div className="grid grid-cols-3 gap-2.5 text-xs">
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Today</div>
+              <div className="font-mono-tabular text-base font-semibold text-indigo-500">
+                {data.scores.today_score}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Yesterday</div>
+              <div className="font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+                {data.scores.yesterday_score}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] p-2.5">
+              <div className="text-[10px] text-[var(--text-muted)]">Best Score</div>
+              <div className="font-mono-tabular text-base font-semibold text-emerald-500">
+                {data.scores.best_score ? data.scores.best_score.score : "—"}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Study Calendar */}
       <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">

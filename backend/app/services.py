@@ -8,6 +8,14 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from .metrics import (
+    compute_coin_summary,
+    compute_consistency_and_streaks,
+    compute_daily_scores,
+    compute_personal_bests,
+    ensure_daily_auto_backup,
+    get_heatmap_payload,
+)
 from .time_utils import (
     DEFAULT_START_DATE,
     local_today_str,
@@ -196,6 +204,7 @@ def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str
 def _rollover_unfinished_to_backlog(conn: sqlite3.Connection, today_str: str) -> None:
     """Move unfinished tasks from previous dates to backlog_items without duplicates."""
     now_iso = utc_now_iso()
+    today_d = date.fromisoformat(today_str)
     pending_past_tasks = conn.execute(
         """
         SELECT id, date, subject_key, title, target_minutes, notes
@@ -207,12 +216,14 @@ def _rollover_unfinished_to_backlog(conn: sqlite3.Connection, today_str: str) ->
     ).fetchall()
 
     for task in pending_past_tasks:
+        origin_d = date.fromisoformat(task["date"])
+        age = max(1, (today_d - origin_d).days)
         conn.execute(
             """
             INSERT OR IGNORE INTO backlog_items (
                 origin_task_id, origin_date, subject_key, task_title,
-                original_target_minutes, status, notes, created_at
-            ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
+                original_target_minutes, status, carry_forward_count, notes, created_at
+            ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
             """,
             (
                 task["id"],
@@ -220,9 +231,21 @@ def _rollover_unfinished_to_backlog(conn: sqlite3.Connection, today_str: str) ->
                 task["subject_key"],
                 task["title"],
                 int(task["target_minutes"]),
+                age,
                 task["notes"] or "",
                 now_iso,
             ),
+        )
+
+    # Refresh carry_forward_count on all still-pending backlog items
+    pending_items = conn.execute(
+        "SELECT id, origin_date FROM backlog_items WHERE status = 'pending'"
+    ).fetchall()
+    for item in pending_items:
+        age = max(0, (today_d - date.fromisoformat(item["origin_date"])).days)
+        conn.execute(
+            "UPDATE backlog_items SET carry_forward_count = ? WHERE id = ?",
+            (age, item["id"]),
         )
 
 
@@ -263,14 +286,15 @@ def _build_tasks_spec(
 
     dsa = subjects.get("dsa")
     if dsa and bool(dsa["enabled"]):
-        rev_min = int(settings["dsa_revision_minutes"] or 25)
+        new_q_min = int(settings["dsa_new_question_minutes"] or 25)
+        rev_min = int(settings["dsa_revision_minutes"] or 50)
         specs.extend(
             [
-                ("dsa_q1", "dsa", "New DSA Question 1", "dsa_new", 25, 1),
-                ("dsa_q2", "dsa", "New DSA Question 2", "dsa_new", 25, 2),
-                ("dsa_q3", "dsa", "New DSA Question 3", "dsa_new", 25, 3),
-                ("dsa_q4", "dsa", "New DSA Question 4", "dsa_new", 25, 4),
-                ("dsa_revision", "dsa", "Revision Question", "dsa_revision", rev_min, 5),
+                ("dsa_q1", "dsa", "New DSA Question 1", "dsa_new", new_q_min, 1),
+                ("dsa_q2", "dsa", "New DSA Question 2", "dsa_new", new_q_min, 2),
+                ("dsa_q3", "dsa", "New DSA Question 3", "dsa_new", new_q_min, 3),
+                ("dsa_q4", "dsa", "New DSA Question 4", "dsa_new", new_q_min, 4),
+                ("dsa_revision", "dsa", "DSA Revision", "dsa_revision", rev_min, 5),
             ]
         )
 
@@ -338,6 +362,15 @@ def ensure_day_initialized(
         VALUES (?, ?, ?, '', ?)
         """,
         (today_str, revision_topic, daily_target, now_iso),
+    )
+
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO dsa_revision_history (
+            revision_date, topic, question_name, leetcode_number, leetcode_url, difficulty, notes, created_at
+        ) VALUES (?, ?, '', '', '', '', '', ?)
+        """,
+        (today_str, revision_topic, now_iso),
     )
 
     specs = _build_tasks_spec(settings, subjects, today_str)
@@ -451,6 +484,15 @@ def regenerate_revision_topic(conn: sqlite3.Connection, date_str: str) -> str:
     conn.execute(
         "UPDATE dsa_questions SET topic = ? WHERE date = ? AND is_revision = 1",
         (new_topic, date_str),
+    )
+    conn.execute(
+        """
+        INSERT INTO dsa_revision_history (
+            revision_date, topic, question_name, leetcode_number, leetcode_url, difficulty, notes, created_at
+        ) VALUES (?, ?, '', '', '', '', '', ?)
+        ON CONFLICT(revision_date) DO UPDATE SET topic = excluded.topic
+        """,
+        (date_str, new_topic, utc_now_iso()),
     )
     return new_topic
 
@@ -1254,6 +1296,119 @@ def compute_study_streak(
     return streak
 
 
+def enrich_backlog_item(row: sqlite3.Row, today_str: str) -> dict[str, Any]:
+    d = dict(row)
+    origin_d = date.fromisoformat(d["origin_date"])
+    today_d = date.fromisoformat(today_str)
+    age_days = max(0, (today_d - origin_d).days)
+    if age_days == 0:
+        age_label = "Created today"
+    elif age_days == 1:
+        age_label = "1 day old"
+    else:
+        age_label = f"{age_days} days old"
+    d["age_days"] = age_days
+    d["age_label"] = age_label
+    d["carry_forward_count"] = int(d.get("carry_forward_count") or age_days)
+    return d
+
+
+def list_journal_entries(
+    conn: sqlite3.Connection,
+    search_q: str | None = None,
+    date_filter: str | None = None,
+) -> list[dict[str, Any]]:
+    query = "SELECT * FROM study_journal_entries"
+    conds = []
+    params: list[Any] = []
+    if date_filter:
+        conds.append("entry_date = ?")
+        params.append(date_filter)
+    if search_q and search_q.strip():
+        like = f"%{search_q.strip()}%"
+        conds.append(
+            "(studied_text LIKE ? OR understood_text LIKE ? OR difficult_text LIKE ? OR revise_text LIKE ? OR improve_text LIKE ? OR general_notes LIKE ?)"
+        )
+        params.extend([like, like, like, like, like, like])
+    if conds:
+        query += " WHERE " + " AND ".join(conds)
+    query += " ORDER BY entry_date DESC, id DESC"
+    return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+
+def create_journal_entry(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
+    settings = get_settings_row(conn)
+    tz_name = settings["timezone"] or "Asia/Kolkata"
+    entry_date = data.get("entry_date") or local_today_str(tz_name)
+    now_iso = utc_now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO study_journal_entries (
+            entry_date, studied_text, understood_text, difficult_text,
+            revise_text, improve_text, general_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            entry_date,
+            (data.get("studied_text") or "").strip(),
+            (data.get("understood_text") or "").strip(),
+            (data.get("difficult_text") or "").strip(),
+            (data.get("revise_text") or "").strip(),
+            (data.get("improve_text") or "").strip(),
+            (data.get("general_notes") or "").strip(),
+            now_iso,
+            now_iso,
+        ),
+    )
+    return dict(
+        conn.execute("SELECT * FROM study_journal_entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+    )
+
+
+def update_journal_entry(conn: sqlite3.Connection, entry_id: int, updates: dict[str, Any]) -> dict[str, Any]:
+    existing = conn.execute(
+        "SELECT * FROM study_journal_entries WHERE id = ?", (entry_id,)
+    ).fetchone()
+    if not existing:
+        raise ValueError("Journal entry not found")
+
+    cols = []
+    vals = []
+    for col in (
+        "entry_date",
+        "studied_text",
+        "understood_text",
+        "difficult_text",
+        "revise_text",
+        "improve_text",
+        "general_notes",
+    ):
+        if col in updates and updates[col] is not None:
+            cols.append(f"{col} = ?")
+            vals.append(updates[col].strip() if isinstance(updates[col], str) else updates[col])
+    cols.append("updated_at = ?")
+    vals.append(utc_now_iso())
+    vals.append(entry_id)
+
+    conn.execute(f"UPDATE study_journal_entries SET {', '.join(cols)} WHERE id = ?", vals)
+    return dict(
+        conn.execute("SELECT * FROM study_journal_entries WHERE id = ?", (entry_id,)).fetchone()
+    )
+
+
+def delete_journal_entry(conn: sqlite3.Connection, entry_id: int) -> None:
+    res = conn.execute("DELETE FROM study_journal_entries WHERE id = ?", (entry_id,))
+    if res.rowcount == 0:
+        raise ValueError("Journal entry not found")
+
+
+def list_dsa_revision_history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM dsa_revision_history ORDER BY revision_date DESC"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> dict[str, Any]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
@@ -1288,8 +1443,12 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     breakdown = get_study_breakdown(
         conn, include_active_timers=True, tz_name=tz_name
     )
+    committed_breakdown = get_study_breakdown(
+        conn, include_active_timers=False, tz_name=tz_name
+    )
     by_date = breakdown["total_by_date"]
     by_date_subj = breakdown["total_by_date_subj"]
+    committed_by_date = committed_breakdown["total_by_date"]
     checklist_seconds = breakdown["checklist_by_date"].get(target_date, 0)
     stopwatch_seconds = breakdown["stopwatch_by_date"].get(target_date, 0)
     extra_seconds = breakdown["extra_by_date"].get(target_date, 0)
@@ -1299,6 +1458,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     )
     subject_seconds = by_date_subj.get(target_date, {})
     extra_entries = list_manual_study_entries(conn, target_date)
+    journal_entries = list_journal_entries(conn, date_filter=target_date)
 
     daily_target_minutes = (
         int(summary["daily_target_minutes"])
@@ -1321,7 +1481,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     ).fetchone()[0]
 
     backlog_created_from_day = [
-        dict(r)
+        enrich_backlog_item(r, today_str)
         for r in conn.execute(
             """
             SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
@@ -1361,12 +1521,31 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     streak = compute_study_streak(
         conn, today_str, int(settings["streak_min_minutes"]), by_date
     )
+    coin_summary = compute_coin_summary(conn, committed_by_date, today_str)
+    scores_summary = compute_daily_scores(
+        conn,
+        by_date,
+        today_str,
+        int(settings["score_min_minutes"] or 60),
+        int(settings["daily_target_minutes"] or 360),
+    )
+    consistency_summary = compute_consistency_and_streaks(
+        conn,
+        by_date,
+        today_str,
+        start_str,
+        int(settings["streak_min_minutes"] or 60),
+        int(settings["weekly_consistency_min_minutes"] or 60),
+        int(settings["daily_target_minutes"] or 360),
+    )
     msg_idx = date.fromisoformat(target_date).toordinal() % len(MOTIVATIONAL_MESSAGES)
+    semester_period = "semester4" if target_date >= sem_date_str else "holiday"
 
     return {
         "date": target_date,
         "today": today_str,
         "is_today": target_date == today_str,
+        "semester_period": semester_period,
         "revision_topic": summary["revision_topic"] if summary else None,
         "notes": summary["notes"] if summary else "",
         "daily_target_minutes": daily_target_minutes,
@@ -1377,6 +1556,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         "remaining_seconds": remaining_seconds,
         "progress_percent": progress_pct,
         "extra_entries": extra_entries,
+        "journal_entries": journal_entries,
         "lifetime_total_seconds": lifetime_total_seconds,
         "subject_seconds": subject_seconds,
         "completed_tasks_count": completed_count,
@@ -1390,6 +1570,29 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         "countdown_progress_percent": countdown_progress_percent,
         "streak_days": streak,
         "streak_min_minutes": int(settings["streak_min_minutes"]),
+        "coin_summary": {
+            "total_coins": coin_summary["total_coins"],
+            "coins_today": coin_summary["coins_today"],
+            "coins_earned_on_date": coin_summary["coins_by_date"].get(target_date, 0),
+            "remaining_minutes_toward_next": coin_summary["remaining_minutes_toward_next"],
+            "total_eligible_minutes": coin_summary["total_eligible_minutes"],
+        },
+        "daily_score": {
+            "score": scores_summary["scores_by_date"].get(target_date, {"score": 0.0})["score"],
+            "today_score": scores_summary["today_score"],
+            "yesterday_score": scores_summary["yesterday_score"],
+            "weekly_average_score": scores_summary["weekly_average_score"],
+            "best_score": scores_summary["best_score"],
+            "formula": scores_summary["formula"],
+        },
+        "weekly_consistency": {
+            "weekly_consistency_percent": consistency_summary["weekly_consistency_percent"],
+            "days_meeting_min_this_week": consistency_summary["days_meeting_min_this_week"],
+            "days_studied_this_week": consistency_summary["days_studied_this_week"],
+            "consistency_min_minutes": consistency_summary["consistency_min_minutes"],
+            "longest_streak_days": consistency_summary["longest_streak_days"],
+            "total_qualifying_days": consistency_summary["total_qualifying_days"],
+        },
         "sql_progress": {
             "completed_days": int(sql_completed_days),
             "target_days": sql_target_days,
@@ -1419,18 +1622,24 @@ def get_analytics_payload(
     range_type: str = "all",
     custom_start: str | None = None,
     custom_end: str | None = None,
+    period: str = "all",
 ) -> dict[str, Any]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)
     today_d = date.fromisoformat(today_str)
     start_str = settings["start_date"] or DEFAULT_START_DATE
+    sem_date_str = settings["semester_start_date"] or "2027-01-08"
 
     breakdown = get_study_breakdown(
         conn, include_active_timers=True, tz_name=tz_name
     )
+    committed_breakdown = get_study_breakdown(
+        conn, include_active_timers=False, tz_name=tz_name
+    )
     by_date = breakdown["total_by_date"]
     by_date_subj = breakdown["total_by_date_subj"]
+    committed_by_date = committed_breakdown["total_by_date"]
     checklist_by_date = breakdown["checklist_by_date"]
     stopwatch_by_date = breakdown["stopwatch_by_date"]
     extra_by_date = breakdown["extra_by_date"]
@@ -1452,6 +1661,13 @@ def get_analytics_payload(
         range_type = "all"
         filter_start = min([start_str] + list(by_date.keys())) if by_date else start_str
         filter_end = today_str
+
+    # Apply semester period filter if requested
+    if period == "holiday":
+        day_before_sem = (date.fromisoformat(sem_date_str) - timedelta(days=1)).isoformat()
+        filter_end = min(filter_end, day_before_sem)
+    elif period == "semester4":
+        filter_start = max(filter_start, sem_date_str)
 
     # Lifetime totals (since start_str)
     lifetime_total_sec = sum(sec for d, sec in by_date.items() if d >= start_str)
@@ -1709,9 +1925,63 @@ def get_analytics_payload(
         else 0.0
     )
 
+    coin_summary = compute_coin_summary(conn, committed_by_date, today_str)
+    scores_summary = compute_daily_scores(
+        conn,
+        by_date,
+        today_str,
+        int(settings["score_min_minutes"] or 60),
+        default_target_min,
+    )
+    consistency_summary = compute_consistency_and_streaks(
+        conn,
+        by_date,
+        today_str,
+        start_str,
+        int(settings["streak_min_minutes"] or 60),
+        int(settings["weekly_consistency_min_minutes"] or 60),
+        default_target_min,
+    )
+    personal_best = compute_personal_bests(
+        conn,
+        by_date,
+        scores_summary,
+        consistency_summary,
+        coin_summary,
+        today_str,
+    )
+
+    prev_week_start = (week_start_d - timedelta(days=7)).isoformat()
+    prev_week_end = (week_start_d - timedelta(days=1)).isoformat()
+    prev_week_total_sec = sum(
+        sec for d_str, sec in by_date.items() if prev_week_start <= d_str <= prev_week_end
+    )
+    week_delta_pct = (
+        round(((week_total_sec - prev_week_total_sec) / prev_week_total_sec) * 100, 1)
+        if prev_week_total_sec > 0
+        else None
+    )
+    week_revisions = conn.execute(
+        """
+        SELECT COUNT(*) FROM daily_tasks
+        WHERE task_type = 'dsa_revision' AND status = 'completed'
+          AND date >= ? AND date <= ?
+        """,
+        (week_start_d.isoformat(), today_str),
+    ).fetchone()[0]
+    week_backlog_created = conn.execute(
+        "SELECT COUNT(*) FROM backlog_items WHERE origin_date >= ? AND origin_date <= ?",
+        (week_start_d.isoformat(), today_str),
+    ).fetchone()[0]
+    week_backlog_completed = conn.execute(
+        "SELECT COUNT(*) FROM backlog_items WHERE status = 'completed' AND resolved_date >= ? AND resolved_date <= ?",
+        (week_start_d.isoformat(), today_str),
+    ).fetchone()[0]
+
     return {
         "filter": {
             "range_type": range_type,
+            "period": period,
             "start_date": filter_start,
             "end_date": filter_end,
             "total_seconds": filtered_total_sec,
@@ -1745,16 +2015,26 @@ def get_analytics_payload(
             "completed_revision_questions": int(total_revision_completed),
             "task_completion_percent": overall_completion_pct,
             "streak_days": today_payload["streak_days"],
+            "total_eligible_minutes": coin_summary["total_eligible_minutes"],
+            "total_coins": coin_summary["total_coins"],
         },
         "weekly": {
             "start_date": week_start_d.isoformat(),
             "end_date": today_str,
             "total_seconds": week_total_sec,
+            "prev_week_total_seconds": prev_week_total_sec,
+            "delta_vs_prev_week_percent": week_delta_pct,
             "daily_average_seconds": week_daily_avg_sec,
             "most_productive_day": most_productive_day,
             "by_subject_seconds": week_by_subject,
             "completed_dsa_questions": int(week_dsa_completed),
+            "completed_revisions": int(week_revisions),
+            "backlog_created": int(week_backlog_created),
+            "backlog_completed": int(week_backlog_completed),
             "backlog_remaining": int(backlog_remaining),
+            "average_score": scores_summary["weekly_average_score"],
+            "consistency_percent": consistency_summary["weekly_consistency_percent"],
+            "coins_earned": coin_summary["coins_this_week"],
             "days": week_days,
         },
         "monthly": {
@@ -1764,6 +2044,17 @@ def get_analytics_payload(
             "total_seconds": month_total_sec,
             "by_subject_seconds": month_by_subject,
         },
+        "coins": coin_summary,
+        "scores": {
+            "today_score": scores_summary["today_score"],
+            "yesterday_score": scores_summary["yesterday_score"],
+            "weekly_average_score": scores_summary["weekly_average_score"],
+            "best_score": scores_summary["best_score"],
+            "formula": scores_summary["formula"],
+            "history": scores_summary["history"],
+        },
+        "consistency": consistency_summary,
+        "personal_best": personal_best,
         "calendar": calendar_days,
     }
 
@@ -1771,13 +2062,26 @@ def get_analytics_payload(
 def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
-    ensure_day_initialized(conn)
+    today_str = ensure_day_initialized(conn)
     breakdown = get_study_breakdown(
         conn, include_active_timers=True, tz_name=tz_name
+    )
+    committed_breakdown = get_study_breakdown(
+        conn, include_active_timers=False, tz_name=tz_name
     )
     by_date = breakdown["total_by_date"]
     by_date_subj = breakdown["total_by_date_subj"]
     extra_by_date = breakdown["extra_by_date"]
+    committed_by_date = committed_breakdown["total_by_date"]
+
+    coin_summary = compute_coin_summary(conn, committed_by_date, today_str)
+    scores_summary = compute_daily_scores(
+        conn,
+        by_date,
+        today_str,
+        int(settings["score_min_minutes"] or 60),
+        int(settings["daily_target_minutes"] or 360),
+    )
 
     summaries = {
         r["date"]: dict(r)
@@ -1785,8 +2089,13 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     }
     default_target_min = int(settings["daily_target_minutes"])
 
+    journal_dates = {
+        r["entry_date"]
+        for r in conn.execute("SELECT DISTINCT entry_date FROM study_journal_entries").fetchall()
+    }
+
     all_dates = sorted(
-        set(list(summaries.keys()) + list(by_date.keys())),
+        set(list(summaries.keys()) + list(by_date.keys()) + list(journal_dates)),
         reverse=True,
     )
 
@@ -1831,6 +2140,9 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "pending_tasks": stats["pending"],
                 "dsa_completed": stats["dsa_completed"],
                 "backlog_created_count": backlog_counts.get(d, 0),
+                "coins_earned": coin_summary["coins_by_date"].get(d, 0),
+                "daily_score": scores_summary["scores_by_date"].get(d, {"score": 0.0})["score"],
+                "has_journal": d in journal_dates,
                 "notes": row["notes"] if row else "",
             }
         )
@@ -1838,10 +2150,47 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str]:
+    settings = get_settings_row(conn)
+    tz_name = settings["timezone"] or "Asia/Kolkata"
+    today_str = ensure_day_initialized(conn)
+
+    if fmt == "coins_csv":
+        committed = get_study_breakdown(conn, include_active_timers=False, tz_name=tz_name)
+        coins = compute_coin_summary(conn, committed["total_by_date"], today_str)
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(["Date", "Eligible Minutes", "Cumulative Minutes", "Coins Earned", "Cumulative Coins", "Carry Forward Minutes"])
+        for row in coins["date_progress"]:
+            writer.writerow([
+                row["date"],
+                row["minutes_studied"],
+                row["cumulative_minutes"],
+                row["coins_earned"],
+                row["cumulative_coins"],
+                row["carry_forward_minutes"],
+            ])
+        return output.getvalue(), "text/csv", "tracker_coin_history.csv"
+
+    if fmt == "journal_json":
+        entries = list_journal_entries(conn)
+        return (
+            json.dumps({"exported_at": utc_now_iso(), "entries": entries}, indent=2),
+            "application/json",
+            "tracker_journal_entries.json",
+        )
+
+    if fmt == "analytics_json":
+        analytics = get_analytics_payload(conn)
+        return (
+            json.dumps({"exported_at": utc_now_iso(), "analytics": analytics}, indent=2),
+            "application/json",
+            "tracker_analytics.json",
+        )
+
     history = get_history_list(conn)
     detailed_days = [get_day_payload(conn, h["date"]) for h in history]
     backlog = [
-        dict(r)
+        enrich_backlog_item(r, today_str)
         for r in conn.execute(
             """
             SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
@@ -1858,6 +2207,7 @@ def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str
         ).fetchall()
     ]
     manual_entries = list_manual_study_entries(conn)
+    journal_entries = list_journal_entries(conn)
 
     if fmt == "json":
         payload = {
@@ -1866,6 +2216,7 @@ def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str
             "backlog": backlog,
             "deep_learning_videos": dl_videos,
             "manual_extra_entries": manual_entries,
+            "journal_entries": journal_entries,
         }
         return (
             json.dumps(payload, indent=2),

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Download, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { Download, HardDrive, Plus, RotateCcw, Save, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
-import type { SubjectConfig, ThemeMode } from "../types";
+import type { BackupListResponse, SubjectConfig, ThemeMode } from "../types";
 
 const DEFAULT_REVISION_TOPICS = [
   "Arrays",
@@ -32,8 +32,15 @@ export const SettingsPage: React.FC = () => {
   const [semesterDate, setSemesterDate] = useState("");
   const [autoSyncTarget, setAutoSyncTarget] = useState(true);
   const [dailyTargetMin, setDailyTargetMin] = useState(360);
-  const [dsaRevisionMin, setDsaRevisionMin] = useState(25);
+  const [dsaNewQMin, setDsaNewQMin] = useState(25);
+  const [dsaRevisionMin, setDsaRevisionMin] = useState(50);
   const [streakMin, setStreakMin] = useState(60);
+  const [consistencyMin, setConsistencyMin] = useState(60);
+  const [scoreMin, setScoreMin] = useState(60);
+  const [backupsData, setBackupsData] = useState<BackupListResponse | null>(null);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
+  const [restoreConfirmInput, setRestoreConfirmInput] = useState("");
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [reminderEnabled, setReminderEnabled] = useState(false);
   const [reminderTime, setReminderTime] = useState("20:00");
@@ -50,14 +57,30 @@ export const SettingsPage: React.FC = () => {
   const [resetConfirmInput, setResetConfirmInput] = useState("");
   const [resetting, setResetting] = useState(false);
 
+  const loadBackups = async () => {
+    try {
+      const res = await api.getBackups();
+      setBackupsData(res);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadBackups();
+  }, []);
+
   useEffect(() => {
     if (!settings) return;
     setUserName(settings.user_name);
     setSemesterDate(settings.semester_start_date || "");
     setAutoSyncTarget(settings.auto_sync_daily_target);
     setDailyTargetMin(settings.daily_target_minutes);
+    setDsaNewQMin(settings.dsa_new_question_minutes);
     setDsaRevisionMin(settings.dsa_revision_minutes);
     setStreakMin(settings.streak_min_minutes);
+    setConsistencyMin(settings.weekly_consistency_min_minutes);
+    setScoreMin(settings.score_min_minutes);
     setTheme(settings.theme);
     setReminderEnabled(settings.daily_reminder_enabled);
     setReminderTime(settings.daily_reminder_time);
@@ -122,8 +145,11 @@ export const SettingsPage: React.FC = () => {
         clear_semester_start_date: !semesterDate,
         auto_sync_daily_target: autoSyncTarget,
         daily_target_minutes: Number(dailyTargetMin) || 360,
-        dsa_revision_minutes: Number(dsaRevisionMin) || 25,
+        dsa_new_question_minutes: Number(dsaNewQMin) || 25,
+        dsa_revision_minutes: Number(dsaRevisionMin) || 50,
         streak_min_minutes: Number(streakMin) || 60,
+        weekly_consistency_min_minutes: Number(consistencyMin) || 60,
+        score_min_minutes: Number(scoreMin) || 60,
         theme,
         daily_reminder_enabled: reminderEnabled,
         daily_reminder_time: reminderTime,
@@ -310,31 +336,74 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 space-y-2.5">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                Minimum Daily Minutes for Study Streak
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={720}
-                value={streakMin}
-                onChange={(e) => setStreakMin(Number(e.target.value))}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-              />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-primary)]">
+                  Streak Min (min)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={streakMin}
+                  onChange={(e) => setStreakMin(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-primary)]">
+                  Consistency Min (min)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={consistencyMin}
+                  onChange={(e) => setConsistencyMin(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                DSA Revision Quick Completion Duration (minutes)
-              </label>
-              <input
-                type="number"
-                min={5}
-                max={240}
-                value={dsaRevisionMin}
-                onChange={(e) => setDsaRevisionMin(Number(e.target.value))}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-              />
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-primary)]">
+                  DSA New Q (min)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={240}
+                  value={dsaNewQMin}
+                  onChange={(e) => setDsaNewQMin(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-primary)]">
+                  DSA Revision (min)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={240}
+                  value={dsaRevisionMin}
+                  onChange={(e) => setDsaRevisionMin(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-primary)]">
+                  Score Min (min)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={scoreMin}
+                  onChange={(e) => setScoreMin(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -499,6 +568,142 @@ export const SettingsPage: React.FC = () => {
             <Download className="h-3.5 w-3.5" />
             Export Full Backup (JSON)
           </a>
+
+          <a
+            href={api.exportUrl("coins_csv")}
+            download="tracker_coin_history.csv"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Coin History (CSV)
+          </a>
+
+          <a
+            href={api.exportUrl("journal_json")}
+            download="tracker_journal_entries.json"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Journal Entries (JSON)
+          </a>
+
+          <a
+            href={api.exportUrl("analytics_json")}
+            download="tracker_analytics.json"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Analytics (JSON)
+          </a>
+        </div>
+
+        {/* Automatic & Manual Database Backups */}
+        <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <HardDrive className="h-3.5 w-3.5 text-indigo-500" />
+                Database Backups &amp; Restore
+              </h3>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Automatic daily backups and manual snapshots stored in{" "}
+                <code>{backupsData?.backup_dir || "backend/backups"}</code>. Restoring saves a pre-restore copy first.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={creatingBackup}
+              onClick={async () => {
+                setCreatingBackup(true);
+                try {
+                  await api.createBackup();
+                  await loadBackups();
+                  setStatusMsg("Manual database backup created.");
+                } finally {
+                  setCreatingBackup(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {creatingBackup ? "Backing up..." : "Create Manual Backup"}
+            </button>
+          </div>
+
+          {backupsData && backupsData.backups.length > 0 && (
+            <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] max-h-48 overflow-y-auto">
+              {backupsData.backups.map((b) => (
+                <div
+                  key={b.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+                      {b.filename}
+                    </span>
+                    <span className="ml-2 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] uppercase text-[var(--text-muted)]">
+                      {b.backup_type}
+                    </span>
+                    <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+                      {(b.size_bytes / 1024).toFixed(1)} KB
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRestoreTarget(b.filename);
+                      setRestoreConfirmInput("");
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <Upload className="h-3 w-3" />
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {restoreTarget && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+              <div className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                Restore database from <code>{restoreTarget}</code>? A pre-restore safety backup will be created automatically. Type <code>RESTORE</code> to confirm.
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={restoreConfirmInput}
+                  onChange={(e) => setRestoreConfirmInput(e.target.value)}
+                  placeholder="Type RESTORE"
+                  className="rounded-lg border border-amber-500/30 bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--text-primary)]"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (restoreConfirmInput.trim() !== "RESTORE") {
+                      setErrorMsg("Type RESTORE in capital letters to confirm backup restore.");
+                      return;
+                    }
+                    await api.restoreBackup(restoreTarget, "RESTORE");
+                    setRestoreTarget(null);
+                    setRestoreConfirmInput("");
+                    await Promise.all([refreshAll(), loadBackups()]);
+                    setStatusMsg("Database restored from backup.");
+                  }}
+                  className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500"
+                >
+                  Confirm Restore
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRestoreTarget(null)}
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1 text-xs text-[var(--text-secondary)]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="border-t border-[var(--border-subtle)] pt-4">

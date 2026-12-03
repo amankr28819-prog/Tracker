@@ -24,8 +24,11 @@ class SettingsOut(BaseModel):
     start_date: str
     daily_target_minutes: int
     auto_sync_daily_target: bool
+    dsa_new_question_minutes: int
     dsa_revision_minutes: int
     streak_min_minutes: int
+    weekly_consistency_min_minutes: int
+    score_min_minutes: int
     timezone: str
     theme: Literal["dark", "light"]
     daily_reminder_enabled: bool
@@ -41,8 +44,11 @@ class SettingsUpdate(BaseModel):
     clear_semester_start_date: bool = False
     daily_target_minutes: Optional[int] = Field(default=None, ge=15, le=1440)
     auto_sync_daily_target: Optional[bool] = None
+    dsa_new_question_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     dsa_revision_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     streak_min_minutes: Optional[int] = Field(default=None, ge=1, le=720)
+    weekly_consistency_min_minutes: Optional[int] = Field(default=None, ge=1, le=720)
+    score_min_minutes: Optional[int] = Field(default=None, ge=1, le=720)
     timezone: Optional[str] = None
     theme: Optional[Literal["dark", "light"]] = None
     daily_reminder_enabled: Optional[bool] = None
@@ -59,6 +65,7 @@ class DsaQuestionOut(BaseModel):
     is_revision: bool
     topic: str
     question_name: str
+    leetcode_number: str
     leetcode_url: str
     difficulty: str
     time_spent_minutes: int
@@ -68,6 +75,7 @@ class DsaQuestionOut(BaseModel):
 class DsaQuestionUpdate(BaseModel):
     topic: Optional[str] = None
     question_name: Optional[str] = None
+    leetcode_number: Optional[str] = None
     leetcode_url: Optional[str] = None
     difficulty: Optional[Literal["", "Easy", "Medium", "Hard"]] = None
     time_spent_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
@@ -125,6 +133,9 @@ class BacklogItemOut(BaseModel):
     task_title: str
     original_target_minutes: int
     status: Literal["pending", "completed", "skipped"]
+    carry_forward_count: int = 0
+    age_days: int = 0
+    age_label: str = "Created today"
     completion_mode: Optional[Literal["quick", "stopwatch"]] = None
     credited_seconds: int = 0
     resolved_date: Optional[str] = None
@@ -187,3 +198,28 @@ class ManualStudyEntryOut(BaseModel):
     notes: str
     created_at: str
     updated_at: str
+
+
+class JournalEntryIn(BaseModel):
+    entry_date: Optional[str] = None
+    studied_text: str = ""
+    understood_text: str = ""
+    difficult_text: str = ""
+    revise_text: str = ""
+    improve_text: str = ""
+    general_notes: str = ""
+
+
+class JournalEntryUpdate(BaseModel):
+    entry_date: Optional[str] = None
+    studied_text: Optional[str] = None
+    understood_text: Optional[str] = None
+    difficult_text: Optional[str] = None
+    revise_text: Optional[str] = None
+    improve_text: Optional[str] = None
+    general_notes: Optional[str] = None
+
+
+class BackupRestoreRequest(BaseModel):
+    filename: str
+    confirmation: str

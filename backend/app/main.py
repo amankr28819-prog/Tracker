@@ -8,11 +8,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from .database import db_session, init_db, seed_defaults
+from .metrics import (
+    compute_coin_summary,
+    compute_consistency_and_streaks,
+    compute_daily_scores,
+    compute_personal_bests,
+    create_db_backup,
+    ensure_daily_auto_backup,
+    get_heatmap_payload,
+    list_db_backups,
+    restore_db_backup,
+)
 from .schemas import (
     BacklogActionRequest,
+    BackupRestoreRequest,
     DayNotesUpdate,
     DlCourseEntryIn,
     DsaQuestionUpdate,
+    JournalEntryIn,
+    JournalEntryUpdate,
     ManualStudyEntryIn,
     ManualStudyEntryUpdate,
     ResetDataRequest,
@@ -22,34 +36,45 @@ from .schemas import (
 )
 from .services import (
     add_manual_study_entry,
+    create_journal_entry,
+    delete_journal_entry,
     delete_manual_study_entry,
+    enrich_backlog_item,
     ensure_day_initialized,
     export_study_data,
     get_analytics_payload,
     get_day_payload,
     get_history_list,
     get_settings_row,
+    get_study_breakdown,
     handle_timer_action,
+    list_dsa_revision_history,
+    list_journal_entries,
     list_manual_study_entries,
     regenerate_revision_topic,
     resolve_backlog_item_with_ledger,
     serialize_timers,
     sync_today_tasks_with_settings,
     update_daily_task_with_ledger,
+    update_journal_entry,
     update_manual_study_entry,
 )
-from .time_utils import local_today_str, utc_now_iso
+from .time_utils import DEFAULT_START_DATE, local_today_str, utc_now_iso
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
     with db_session() as conn:
+        settings = get_settings_row(conn)
+        tz_name = settings["timezone"] or "Asia/Kolkata"
         ensure_day_initialized(conn)
+    with db_session() as conn:
+        ensure_daily_auto_backup(conn, tz_name)
     yield
 
 
-app = FastAPI(title="Tracker Study API", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Tracker Study API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -92,6 +117,7 @@ def get_specific_day(date_str: str):
             conn.execute("SELECT 1 FROM daily_summaries WHERE date = ?", (date_str,)).fetchone()
             or conn.execute("SELECT 1 FROM manual_study_entries WHERE study_date = ?", (date_str,)).fetchone()
             or conn.execute("SELECT 1 FROM study_sessions WHERE study_date = ?", (date_str,)).fetchone()
+            or conn.execute("SELECT 1 FROM study_journal_entries WHERE entry_date = ?", (date_str,)).fetchone()
         )
         if not has_record:
             raise HTTPException(status_code=404, detail="No study record for this date")
@@ -147,31 +173,69 @@ def update_dsa_question(task_id: int, payload: DsaQuestionUpdate):
             raise HTTPException(status_code=404, detail="DSA question not found")
 
         updates = payload.model_dump(exclude_unset=True)
-        if not updates:
-            res = dict(q)
-            res["is_revision"] = bool(res["is_revision"])
-            return res
+        if updates:
+            fields = []
+            values = []
+            for col in (
+                "topic",
+                "question_name",
+                "leetcode_number",
+                "leetcode_url",
+                "difficulty",
+                "time_spent_minutes",
+                "notes",
+            ):
+                if col in updates and updates[col] is not None:
+                    fields.append(f"{col} = ?")
+                    values.append(updates[col])
 
-        fields = []
-        values = []
-        for col in ("topic", "question_name", "leetcode_url", "difficulty", "time_spent_minutes", "notes"):
-            if col in updates and updates[col] is not None:
-                fields.append(f"{col} = ?")
-                values.append(updates[col])
-
-        if fields:
-            values.append(task_id)
-            conn.execute(
-                f"UPDATE dsa_questions SET {', '.join(fields)} WHERE task_id = ?",
-                values,
-            )
+            if fields:
+                values.append(task_id)
+                conn.execute(
+                    f"UPDATE dsa_questions SET {', '.join(fields)} WHERE task_id = ?",
+                    values,
+                )
 
         updated = conn.execute(
             "SELECT * FROM dsa_questions WHERE task_id = ?", (task_id,)
         ).fetchone()
+
+        if bool(updated["is_revision"]):
+            conn.execute(
+                """
+                INSERT INTO dsa_revision_history (
+                    revision_date, topic, question_name, leetcode_number, leetcode_url, difficulty, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(revision_date) DO UPDATE SET
+                    topic = excluded.topic,
+                    question_name = excluded.question_name,
+                    leetcode_number = excluded.leetcode_number,
+                    leetcode_url = excluded.leetcode_url,
+                    difficulty = excluded.difficulty,
+                    notes = excluded.notes
+                """,
+                (
+                    updated["date"],
+                    updated["topic"],
+                    updated["question_name"],
+                    updated["leetcode_number"],
+                    updated["leetcode_url"],
+                    updated["difficulty"],
+                    updated["notes"],
+                    utc_now_iso(),
+                ),
+            )
+
         res = dict(updated)
         res["is_revision"] = bool(res["is_revision"])
         return res
+
+
+@app.get("/api/dsa/revision-history")
+def get_revision_history():
+    with db_session() as conn:
+        ensure_day_initialized(conn)
+        return {"items": list_dsa_revision_history(conn)}
 
 
 @app.get("/api/timers")
@@ -204,9 +268,12 @@ def timer_action(
 
 
 @app.get("/api/backlog")
-def list_backlog(status: Optional[Literal["pending", "completed", "skipped", "all"]] = Query(default="all")):
+def list_backlog(
+    status: Optional[Literal["pending", "completed", "skipped", "all"]] = Query(default="all"),
+    age: Optional[Literal["all", "today", "1-3", "4-7", "gt7"]] = Query(default="all"),
+):
     with db_session() as conn:
-        ensure_day_initialized(conn)
+        today_str = ensure_day_initialized(conn)
         query = """
             SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
             FROM backlog_items b
@@ -218,7 +285,18 @@ def list_backlog(status: Optional[Literal["pending", "completed", "skipped", "al
             params.append(status)
         query += " ORDER BY CASE b.status WHEN 'pending' THEN 0 WHEN 'completed' THEN 1 ELSE 2 END, b.origin_date ASC, b.id ASC"
         rows = conn.execute(query, params).fetchall()
-        return {"items": [dict(r) for r in rows]}
+        enriched = [enrich_backlog_item(r, today_str) for r in rows]
+
+        if age == "today":
+            enriched = [x for x in enriched if x["age_days"] == 0]
+        elif age == "1-3":
+            enriched = [x for x in enriched if 1 <= x["age_days"] <= 3]
+        elif age == "4-7":
+            enriched = [x for x in enriched if 4 <= x["age_days"] <= 7]
+        elif age == "gt7":
+            enriched = [x for x in enriched if x["age_days"] > 7]
+
+        return {"items": enriched}
 
 
 @app.post("/api/backlog/{item_id}/{action}")
@@ -229,12 +307,66 @@ def resolve_backlog_item(
 ):
     with db_session() as conn:
         try:
-            return resolve_backlog_item_with_ledger(
+            today_str = ensure_day_initialized(conn)
+            updated = resolve_backlog_item_with_ledger(
                 conn,
                 item_id=item_id,
                 action=action,
                 notes=payload.notes if payload else None,
             )
+            # Attach age fields
+            row = conn.execute(
+                """
+                SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
+                FROM backlog_items b
+                LEFT JOIN subjects s ON s.key = b.subject_key
+                WHERE b.id = ?
+                """,
+                (updated["id"],),
+            ).fetchone()
+            return enrich_backlog_item(row, today_str)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/extra-study")
+def get_extra_study(date: Optional[str] = Query(default=None)):
+    with db_session() as conn:
+        ensure_day_initialized(conn)
+        return {"entries": list_manual_study_entries(conn, date)}
+
+
+@app.post("/api/extra-study")
+def create_extra_study(payload: ManualStudyEntryIn):
+    with db_session() as conn:
+        ensure_day_initialized(conn)
+        return add_manual_study_entry(
+            conn,
+            subject_key=payload.subject_key,
+            duration_minutes=payload.duration_minutes,
+            study_date=payload.study_date,
+            description=payload.description,
+            notes=payload.notes,
+        )
+
+
+@app.put("/api/extra-study/{entry_id}")
+def edit_extra_study(entry_id: int, payload: ManualStudyEntryUpdate):
+    with db_session() as conn:
+        try:
+            return update_manual_study_entry(
+                conn, entry_id, payload.model_dump(exclude_unset=True)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/extra-study/{entry_id}")
+def remove_extra_study(entry_id: int):
+    with db_session() as conn:
+        try:
+            delete_manual_study_entry(conn, entry_id)
+            return {"deleted": True}
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -284,43 +416,108 @@ def delete_dl_video_entry(entry_id: int):
         return {"deleted": True}
 
 
-@app.get("/api/extra-study")
-def get_extra_study(date: Optional[str] = Query(default=None)):
+@app.get("/api/coins")
+def get_coins():
     with db_session() as conn:
-        ensure_day_initialized(conn)
-        return {"entries": list_manual_study_entries(conn, date)}
+        settings = get_settings_row(conn)
+        tz_name = settings["timezone"] or "Asia/Kolkata"
+        today_str = ensure_day_initialized(conn)
+        committed = get_study_breakdown(conn, include_active_timers=False, tz_name=tz_name)
+        return compute_coin_summary(conn, committed["total_by_date"], today_str)
 
 
-@app.post("/api/extra-study")
-def create_extra_study(payload: ManualStudyEntryIn):
+@app.get("/api/heatmap")
+def get_heatmap(year: Optional[int] = Query(default=None)):
     with db_session() as conn:
-        ensure_day_initialized(conn)
-        return add_manual_study_entry(
+        settings = get_settings_row(conn)
+        tz_name = settings["timezone"] or "Asia/Kolkata"
+        today_str = ensure_day_initialized(conn)
+        breakdown = get_study_breakdown(conn, include_active_timers=True, tz_name=tz_name)
+        committed = get_study_breakdown(conn, include_active_timers=False, tz_name=tz_name)
+        coins = compute_coin_summary(conn, committed["total_by_date"], today_str)
+        return get_heatmap_payload(
             conn,
-            subject_key=payload.subject_key,
-            duration_minutes=payload.duration_minutes,
-            study_date=payload.study_date,
-            description=payload.description,
-            notes=payload.notes,
+            breakdown["total_by_date"],
+            coins,
+            year=year,
+            today_str=today_str,
+            default_target_minutes=int(settings["daily_target_minutes"] or 360),
         )
 
 
-@app.put("/api/extra-study/{entry_id}")
-def edit_extra_study(entry_id: int, payload: ManualStudyEntryUpdate):
+@app.get("/api/personal-best")
+def get_personal_best():
+    with db_session() as conn:
+        settings = get_settings_row(conn)
+        tz_name = settings["timezone"] or "Asia/Kolkata"
+        today_str = ensure_day_initialized(conn)
+        start_str = settings["start_date"] or DEFAULT_START_DATE
+        breakdown = get_study_breakdown(conn, include_active_timers=True, tz_name=tz_name)
+        committed = get_study_breakdown(conn, include_active_timers=False, tz_name=tz_name)
+        coins = compute_coin_summary(conn, committed["total_by_date"], today_str)
+        scores = compute_daily_scores(
+            conn,
+            breakdown["total_by_date"],
+            today_str,
+            int(settings["score_min_minutes"] or 60),
+            int(settings["daily_target_minutes"] or 360),
+        )
+        consistency = compute_consistency_and_streaks(
+            conn,
+            breakdown["total_by_date"],
+            today_str,
+            start_str,
+            int(settings["streak_min_minutes"] or 60),
+            int(settings["weekly_consistency_min_minutes"] or 60),
+            int(settings["daily_target_minutes"] or 360),
+        )
+        return {
+            "records": compute_personal_bests(
+                conn,
+                breakdown["total_by_date"],
+                scores,
+                consistency,
+                coins,
+                today_str,
+            ),
+            "consistency": consistency,
+            "scores": scores,
+        }
+
+
+@app.get("/api/journal")
+def get_journal(
+    q: Optional[str] = Query(default=None),
+    date: Optional[str] = Query(default=None),
+):
+    with db_session() as conn:
+        ensure_day_initialized(conn)
+        return {"entries": list_journal_entries(conn, search_q=q, date_filter=date)}
+
+
+@app.post("/api/journal")
+def add_journal(payload: JournalEntryIn):
+    with db_session() as conn:
+        ensure_day_initialized(conn)
+        return create_journal_entry(conn, payload.model_dump())
+
+
+@app.put("/api/journal/{entry_id}")
+def edit_journal(entry_id: int, payload: JournalEntryUpdate):
     with db_session() as conn:
         try:
-            return update_manual_study_entry(
+            return update_journal_entry(
                 conn, entry_id, payload.model_dump(exclude_unset=True)
             )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.delete("/api/extra-study/{entry_id}")
-def remove_extra_study(entry_id: int):
+@app.delete("/api/journal/{entry_id}")
+def remove_journal(entry_id: int):
     with db_session() as conn:
         try:
-            delete_manual_study_entry(conn, entry_id)
+            delete_journal_entry(conn, entry_id)
             return {"deleted": True}
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -331,6 +528,7 @@ def get_analytics(
     range_type: Literal["today", "7d", "30d", "all", "custom"] = Query(default="all"),
     start_date: Optional[str] = Query(default=None),
     end_date: Optional[str] = Query(default=None),
+    period: Literal["all", "holiday", "semester4"] = Query(default="all"),
 ):
     with db_session() as conn:
         return get_analytics_payload(
@@ -338,6 +536,7 @@ def get_analytics(
             range_type=range_type,
             custom_start=start_date,
             custom_end=end_date,
+            period=period,
         )
 
 
@@ -364,8 +563,11 @@ def _serialize_settings(conn):
         "start_date": settings["start_date"],
         "daily_target_minutes": int(settings["daily_target_minutes"]),
         "auto_sync_daily_target": bool(settings["auto_sync_daily_target"]),
-        "dsa_revision_minutes": int(settings["dsa_revision_minutes"]),
+        "dsa_new_question_minutes": int(settings["dsa_new_question_minutes"] or 25),
+        "dsa_revision_minutes": int(settings["dsa_revision_minutes"] or 50),
         "streak_min_minutes": int(settings["streak_min_minutes"]),
+        "weekly_consistency_min_minutes": int(settings["weekly_consistency_min_minutes"] or 60),
+        "score_min_minutes": int(settings["score_min_minutes"] or 60),
         "timezone": settings["timezone"],
         "theme": settings["theme"],
         "daily_reminder_enabled": bool(settings["daily_reminder_enabled"]),
@@ -401,8 +603,11 @@ def update_settings(payload: SettingsUpdate):
             "user_name": str,
             "daily_target_minutes": int,
             "auto_sync_daily_target": lambda v: 1 if v else 0,
+            "dsa_new_question_minutes": int,
             "dsa_revision_minutes": int,
             "streak_min_minutes": int,
+            "weekly_consistency_min_minutes": int,
+            "score_min_minutes": int,
             "timezone": str,
             "theme": str,
             "daily_reminder_enabled": lambda v: 1 if v else 0,
@@ -459,8 +664,35 @@ def update_settings(payload: SettingsUpdate):
         return _serialize_settings(conn)
 
 
+@app.get("/api/backups")
+def get_backups():
+    with db_session() as conn:
+        return list_db_backups(conn)
+
+
+@app.post("/api/backups")
+def create_backup():
+    with db_session() as conn:
+        return create_db_backup(conn, backup_type="manual")
+
+
+@app.post("/api/backups/restore")
+def restore_backup(payload: BackupRestoreRequest):
+    if payload.confirmation.strip() != "RESTORE":
+        raise HTTPException(
+            status_code=400,
+            detail="Confirmation text must exactly match 'RESTORE'",
+        )
+    try:
+        return restore_db_backup(payload.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.get("/api/export")
-def export_data(format: Literal["json", "csv"] = Query(default="json")):
+def export_data(
+    format: Literal["json", "csv", "coins_csv", "journal_json", "analytics_json"] = Query(default="json")
+):
     with db_session() as conn:
         content, media_type, filename = export_study_data(conn, format)
         return Response(
@@ -480,8 +712,10 @@ def reset_all_data(payload: ResetDataRequest):
     with db_session() as conn:
         conn.executescript(
             """
+            DELETE FROM study_journal_entries;
             DELETE FROM manual_study_entries;
             DELETE FROM study_sessions;
+            DELETE FROM dsa_revision_history;
             DELETE FROM dsa_questions;
             DELETE FROM backlog_items;
             DELETE FROM daily_tasks;

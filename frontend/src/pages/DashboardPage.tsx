@@ -18,10 +18,9 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
-import type { NavPage } from "../components/Sidebar";
+import type { ManualStudyEntry, NavPage } from "../types";
 import { ExtraStudyModal } from "../components/ExtraStudyModal";
 import { ConfirmModal } from "../components/ConfirmModal";
-import type { ManualStudyEntry } from "../types";
 import {
   formatDisplayDate,
   formatDurationShort,
@@ -177,6 +176,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                 {dayData.streak_days} {dayData.streak_days === 1 ? "day" : "days"}
               </div>
               <div className="text-[10px] text-[var(--text-muted)]">Study Streak</div>
+            </div>
+          </div>
+
+          {/* Daily Study Score */}
+          <div
+            className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
+            title={dayData.daily_score.formula}
+          >
+            <div>
+              <div className="font-mono-tabular text-xs font-semibold text-indigo-500">
+                {dayData.daily_score.today_score} / 100
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">Study Score</div>
+            </div>
+          </div>
+
+          {/* Weekly Consistency */}
+          <div
+            className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
+            title={`${dayData.weekly_consistency.days_meeting_min_this_week}/7 days with ≥${dayData.weekly_consistency.consistency_min_minutes}m`}
+          >
+            <div>
+              <div className="font-mono-tabular text-xs font-semibold text-emerald-500">
+                {dayData.weekly_consistency.weekly_consistency_percent}%
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">Weekly Consistency</div>
             </div>
           </div>
         </div>

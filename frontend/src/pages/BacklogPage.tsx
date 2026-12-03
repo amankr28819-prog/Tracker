@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, Check, Maximize2, Pause, Play, RotateCcw, SkipForward, Square } from "lucide-react";
+import { Archive, Check, Clock, Maximize2, Pause, Play, RotateCcw, SkipForward, Square } from "lucide-react";
 import { api } from "../api";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useStudy } from "../context/StudyContext";
@@ -7,19 +7,29 @@ import type { BacklogItem } from "../types";
 import { formatDisplayDate, formatDurationShort, formatHMS, getLiveTimerSeconds } from "../utils/time";
 
 type FilterStatus = "pending" | "completed" | "skipped" | "all";
+type AgeFilter = "all" | "today" | "1-3" | "4-7" | "gt7";
+
+const AGE_FILTERS: Array<{ value: AgeFilter; label: string }> = [
+  { value: "all", label: "All Ages" },
+  { value: "today", label: "Today" },
+  { value: "1-3", label: "1–3 days" },
+  { value: "4-7", label: "4–7 days" },
+  { value: "gt7", label: "> 7 days" },
+];
 
 export const BacklogPage: React.FC = () => {
   const { refreshDay, getTimerByKey, timerAction, nowMs, enterFocusMode } = useStudy();
   const [filter, setFilter] = useState<FilterStatus>("pending");
+  const [ageFilter, setAgeFilter] = useState<AgeFilter>("all");
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [skipTarget, setSkipTarget] = useState<BacklogItem | null>(null);
   const [undoTarget, setUndoTarget] = useState<BacklogItem | null>(null);
 
-  const loadBacklog = async (statusFilter: FilterStatus = filter) => {
+  const loadBacklog = async (statusFilter: FilterStatus = filter, age: AgeFilter = ageFilter) => {
     setLoading(true);
     try {
-      const res = await api.getBacklog(statusFilter);
+      const res = await api.getBacklog(statusFilter, age);
       setItems(res.items);
     } finally {
       setLoading(false);
@@ -27,12 +37,12 @@ export const BacklogPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadBacklog(filter);
-  }, [filter]);
+    loadBacklog(filter, ageFilter);
+  }, [filter, ageFilter]);
 
   const handleAction = async (id: number, action: "complete" | "skip" | "reopen") => {
     await api.resolveBacklog(id, action);
-    await Promise.all([loadBacklog(filter), refreshDay()]);
+    await Promise.all([loadBacklog(filter, ageFilter), refreshDay()]);
   };
 
   const handleBacklogTimer = async (
@@ -41,7 +51,7 @@ export const BacklogPage: React.FC = () => {
     completeTask = false
   ) => {
     await timerAction(`backlog_${itemId}`, action, { completeTask });
-    await loadBacklog(filter);
+    await loadBacklog(filter, ageFilter);
   };
 
   const grouped = items.reduce<Record<string, BacklogItem[]>>((acc, item) => {
@@ -50,39 +60,68 @@ export const BacklogPage: React.FC = () => {
   }, {});
   const dates = Object.keys(grouped).sort((a, b) => a.localeCompare(b));
 
+  const getAgeBadgeClass = (ageDays: number) => {
+    if (ageDays > 7) return "bg-red-500/10 text-red-500 border-red-500/20";
+    if (ageDays >= 4) return "bg-amber-500/10 text-amber-500 border-amber-500/20";
+    return "bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)]";
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
         <div>
           <h1 className="text-xl font-semibold text-[var(--text-primary)]">Backlog</h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Completing a backlog task credits its study time to today&apos;s total without altering past records or today&apos;s target.
+            Track unfinished tasks with their age and carry-forward count. Completing backlog credits today&apos;s total.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
-          {(["pending", "completed", "skipped", "all"] as FilterStatus[]).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setFilter(tab)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition ${
-                filter === tab
-                  ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+            {(["pending", "completed", "skipped", "all"] as FilterStatus[]).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium capitalize transition ${
+                  filter === tab
+                    ? "bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {filter === "pending" && items.length > 0 && (
-        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          PREVIOUS DAY BACKLOG
+      {/* Backlog Age Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-[var(--text-muted)] mr-1">Age:</span>
+          {AGE_FILTERS.map((af) => (
+            <button
+              key={af.value}
+              type="button"
+              onClick={() => setAgeFilter(af.value)}
+              className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                ageFilter === af.value
+                  ? "border-indigo-500 bg-indigo-500/10 text-indigo-500"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {af.label}
+            </button>
+          ))}
         </div>
-      )}
+
+        {filter === "pending" && items.length > 0 && (
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            PREVIOUS DAY BACKLOG ({items.length})
+          </div>
+        )}
+      </div>
 
       {loading ? (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
@@ -96,8 +135,8 @@ export const BacklogPage: React.FC = () => {
           </div>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             {filter === "pending"
-              ? "You are completely caught up with previous days."
-              : "No records match this filter yet."}
+              ? "No pending backlog items match the selected age filter."
+              : "No records match these filters yet."}
           </p>
         </div>
       ) : (
@@ -142,6 +181,14 @@ export const BacklogPage: React.FC = () => {
                           >
                             {item.task_title}
                           </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${getAgeBadgeClass(
+                              item.age_days
+                            )}`}
+                          >
+                            <Clock className="h-2.5 w-2.5" />
+                            {item.age_label}
+                          </span>
                           {item.status === "completed" && item.completion_mode && (
                             <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
                               {item.completion_mode === "stopwatch" ? "Stopwatch" : "Quick"} ·{" "}
@@ -154,6 +201,8 @@ export const BacklogPage: React.FC = () => {
                           <span>Original date: {formatDisplayDate(item.origin_date)}</span>
                           <span>·</span>
                           <span>Duration: {item.original_target_minutes}m</span>
+                          <span>·</span>
+                          <span>Carried forward: {item.carry_forward_count}×</span>
                           <span>·</span>
                           <span className="capitalize">Status: {item.status}</span>
                           {item.resolved_date && (
@@ -168,7 +217,6 @@ export const BacklogPage: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-1.5">
                         {item.status === "pending" ? (
                           <>
-                            {/* Mode B: Stopwatch for backlog item */}
                             <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1">
                               <span className="font-mono-tabular text-xs font-medium text-[var(--text-primary)] mr-1">
                                 {formatHMS(elapsed)}
@@ -178,7 +226,6 @@ export const BacklogPage: React.FC = () => {
                                   type="button"
                                   onClick={() => handleBacklogTimer(item.id, "start")}
                                   className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
-                                  title="Track backlog item with stopwatch"
                                 >
                                   <Play className="inline h-3 w-3 mr-0.5" />
                                   Start
@@ -210,7 +257,6 @@ export const BacklogPage: React.FC = () => {
                                     type="button"
                                     onClick={() => handleBacklogTimer(item.id, "stop")}
                                     className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                                    title="Stop & save elapsed time"
                                   >
                                     <Square className="h-3 w-3" />
                                   </button>
@@ -218,7 +264,6 @@ export const BacklogPage: React.FC = () => {
                                     type="button"
                                     onClick={() => handleBacklogTimer(item.id, "stop", true)}
                                     className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
-                                    title="Complete with actual stopwatch time"
                                   >
                                     <Check className="inline h-3 w-3 mr-0.5" />
                                     Complete
@@ -227,7 +272,6 @@ export const BacklogPage: React.FC = () => {
                                     type="button"
                                     onClick={() => enterFocusMode(`backlog_${item.id}`)}
                                     className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
-                                    title="Focus Mode"
                                   >
                                     <Maximize2 className="h-3 w-3" />
                                   </button>
@@ -235,16 +279,10 @@ export const BacklogPage: React.FC = () => {
                               )}
                             </div>
 
-                            {/* Mode A: Quick Completion */}
                             <button
                               type="button"
                               disabled={!isIdle}
                               onClick={() => handleAction(item.id, "complete")}
-                              title={
-                                !isIdle
-                                  ? "Stopwatch active — use Complete on stopwatch"
-                                  : `Quick Complete (+${item.original_target_minutes}m today)`
-                              }
                               className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <Check className="h-3.5 w-3.5" />

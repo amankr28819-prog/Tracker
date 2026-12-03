@@ -214,16 +214,35 @@ export const ExtraStudyModal: React.FC<ExtraStudyModalProps> = ({
             </div>
 
             {durationMode === "minutes" ? (
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={totalMinutes}
-                  onChange={(e) => setTotalMinutes(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 font-mono-tabular text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
-                />
-                <span className="text-xs text-[var(--text-muted)]">minutes</span>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={totalMinutes}
+                    onChange={(e) => setTotalMinutes(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 font-mono-tabular text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+                  />
+                  <span className="text-xs text-[var(--text-muted)]">minutes</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-[var(--text-muted)]">Quick add:</span>
+                  {[15, 30, 45, 60, 90, 120].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setTotalMinutes(String(m))}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                        totalMinutes === String(m)
+                          ? "border-indigo-500 bg-indigo-500/10 text-indigo-500"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      {m}m
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3">

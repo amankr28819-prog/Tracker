@@ -11,6 +11,7 @@ backend/venv/
 *.sqlite
 *.sqlite3
 backend/data/
+backend/backups/
 .pytest_cache/
 
 # Node / Frontend

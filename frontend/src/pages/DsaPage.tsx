@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -13,10 +13,11 @@ import {
   RotateCcw,
   Square,
 } from "lucide-react";
+import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
 import { TimerWidget } from "../components/TimerWidget";
-import type { DailyTask } from "../types";
-import { formatDurationShort, formatHMS, getLiveTimerSeconds } from "../utils/time";
+import type { DailyTask, DsaRevisionHistoryItem } from "../types";
+import { formatDisplayDate, formatDurationShort, formatHMS, getLiveTimerSeconds } from "../utils/time";
 
 const DIFFICULTY_STYLES: Record<string, string> = {
   Easy: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
@@ -44,6 +45,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
 
   const [topic, setTopic] = useState(details?.topic || "");
   const [questionName, setQuestionName] = useState(details?.question_name || "");
+  const [leetcodeNumber, setLeetcodeNumber] = useState(details?.leetcode_number || "");
   const [leetcodeUrl, setLeetcodeUrl] = useState(details?.leetcode_url || "");
   const [difficulty, setDifficulty] = useState<"" | "Easy" | "Medium" | "Hard">(
     details?.difficulty || ""
@@ -66,6 +68,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
     overrides?: Partial<{
       topic: string;
       question_name: string;
+      leetcode_number: string;
       leetcode_url: string;
       difficulty: "" | "Easy" | "Medium" | "Hard";
       notes: string;
@@ -74,6 +77,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
     await updateDsaQuestion(task.id, {
       topic: overrides?.topic ?? topic,
       question_name: overrides?.question_name ?? questionName,
+      leetcode_number: overrides?.leetcode_number ?? leetcodeNumber,
       leetcode_url: overrides?.leetcode_url ?? leetcodeUrl,
       difficulty: overrides?.difficulty ?? difficulty,
       notes: overrides?.notes ?? notes,
@@ -299,15 +303,29 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
 
             <div>
               <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
-                Question Name / Number
+                Question Name
               </label>
               <input
                 type="text"
                 value={questionName}
                 onChange={(e) => setQuestionName(e.target.value)}
                 onBlur={() => persistFields()}
-                placeholder="e.g. 53. Maximum Subarray"
+                placeholder="e.g. Maximum Subarray"
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                LeetCode #
+              </label>
+              <input
+                type="text"
+                value={leetcodeNumber}
+                onChange={(e) => setLeetcodeNumber(e.target.value)}
+                onBlur={() => persistFields()}
+                placeholder="e.g. 53"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono-tabular text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
               />
             </div>
 
@@ -368,6 +386,20 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
 export const DsaPage: React.FC = () => {
   const { dayData, liveSubjectSeconds, regenerateRevisionTopic } = useStudy();
   const [regenerating, setRegenerating] = useState(false);
+  const [revHistory, setRevHistory] = useState<DsaRevisionHistoryItem[]>([]);
+
+  const loadRevHistory = async () => {
+    try {
+      const res = await api.getDsaRevisionHistory();
+      setRevHistory(res.items);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadRevHistory();
+  }, [dayData?.revision_topic]);
 
   if (!dayData) return null;
 
@@ -382,6 +414,7 @@ export const DsaPage: React.FC = () => {
     setRegenerating(true);
     try {
       await regenerateRevisionTopic();
+      await loadRevHistory();
     } finally {
       setRegenerating(false);
     }
@@ -464,6 +497,42 @@ export const DsaPage: React.FC = () => {
         </div>
 
         {revisionTask && <DsaQuestionRow task={revisionTask} isRevision />}
+
+        {revHistory.length > 0 && (
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              DSA Revision History
+            </h3>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {revHistory.slice(0, 10).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {formatDisplayDate(item.revision_date)}
+                    </span>
+                    <span className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
+                      {item.topic}
+                    </span>
+                    {item.question_name && (
+                      <span className="text-[var(--text-secondary)]">
+                        {item.leetcode_number ? `#${item.leetcode_number} ` : ""}
+                        {item.question_name}
+                      </span>
+                    )}
+                  </div>
+                  {item.difficulty && (
+                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                      {item.difficulty}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

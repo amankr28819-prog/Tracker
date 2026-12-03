@@ -2,14 +2,23 @@ import type {
   AnalyticsPayload,
   AnalyticsRangeType,
   BacklogItem,
+  BackupListResponse,
+  CoinSummaryPayload,
+  ConsistencySummary,
   DailyTask,
   DayPayload,
   DlCourseEntry,
   DlCourseResponse,
   DsaDetails,
+  DsaRevisionHistoryItem,
   ExtraStudySubject,
+  HeatmapPayload,
   HistoryDaySummary,
+  JournalEntry,
   ManualStudyEntry,
+  PersonalBestRecords,
+  ScoreHistoryEntry,
+  SemesterPeriodFilter,
   SettingsPayload,
   TimerConflictResponse,
   TimerSuccessResponse,
@@ -75,6 +84,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getDsaRevisionHistory: () =>
+    request<{ items: DsaRevisionHistoryItem[] }>("/dsa/revision-history"),
+
   timerAction: (
     timerKey: string,
     action: "start" | "pause" | "resume" | "stop" | "reset",
@@ -88,8 +100,10 @@ export const api = {
       }
     ),
 
-  getBacklog: (status: "all" | "pending" | "completed" | "skipped" = "all") =>
-    request<{ items: BacklogItem[] }>(`/backlog?status=${status}`),
+  getBacklog: (
+    status: "all" | "pending" | "completed" | "skipped" = "all",
+    age: "all" | "today" | "1-3" | "4-7" | "gt7" = "all"
+  ) => request<{ items: BacklogItem[] }>(`/backlog?status=${status}&age=${age}`),
 
   resolveBacklog: (
     itemId: number,
@@ -154,15 +168,59 @@ export const api = {
       method: "DELETE",
     }),
 
+  getCoins: () => request<CoinSummaryPayload>("/coins"),
+  getHeatmap: (year?: number) =>
+    request<HeatmapPayload>(year ? `/heatmap?year=${year}` : "/heatmap"),
+  getPersonalBest: () =>
+    request<{
+      records: PersonalBestRecords;
+      consistency: ConsistencySummary;
+      scores: {
+        today_score: number;
+        yesterday_score: number;
+        weekly_average_score: number;
+        best_score: { score: number; date: string } | null;
+        formula: string;
+        history: ScoreHistoryEntry[];
+      };
+    }>("/personal-best"),
+
+  getJournal: (params?: { q?: string; date?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set("q", params.q);
+    if (params?.date) qs.set("date", params.date);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<{ entries: JournalEntry[] }>(`/journal${suffix}`);
+  },
+  addJournal: (payload: Omit<JournalEntry, "id" | "created_at" | "updated_at">) =>
+    request<JournalEntry>("/journal", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateJournal: (
+    entryId: number,
+    payload: Partial<Omit<JournalEntry, "id" | "created_at" | "updated_at">>
+  ) =>
+    request<JournalEntry>(`/journal/${entryId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteJournal: (entryId: number) =>
+    request<{ deleted: boolean }>(`/journal/${entryId}`, {
+      method: "DELETE",
+    }),
+
   getAnalytics: (params?: {
     rangeType?: AnalyticsRangeType;
     startDate?: string;
     endDate?: string;
+    period?: SemesterPeriodFilter;
   }) => {
     const qs = new URLSearchParams();
     if (params?.rangeType) qs.set("range_type", params.rangeType);
     if (params?.startDate) qs.set("start_date", params.startDate);
     if (params?.endDate) qs.set("end_date", params.endDate);
+    if (params?.period) qs.set("period", params.period);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<AnalyticsPayload>(`/analytics${suffix}`);
   },
@@ -176,11 +234,25 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getBackups: () => request<BackupListResponse>("/backups"),
+  createBackup: () =>
+    request<{ filename: string; backup_type: string; size_bytes: number; created_at: string }>(
+      "/backups",
+      { method: "POST" }
+    ),
+  restoreBackup: (filename: string, confirmation: string) =>
+    request<{ restored: boolean; filename: string }>("/backups/restore", {
+      method: "POST",
+      body: JSON.stringify({ filename, confirmation }),
+    }),
+
   resetAllData: (confirmation: string) =>
     request<{ reset: boolean }>("/reset", {
       method: "POST",
       body: JSON.stringify({ confirmation }),
     }),
 
-  exportUrl: (format: "csv" | "json") => `${API_BASE}/export?format=${format}`,
+  exportUrl: (
+    format: "csv" | "json" | "coins_csv" | "journal_json" | "analytics_json"
+  ) => `${API_BASE}/export?format=${format}`,
 };

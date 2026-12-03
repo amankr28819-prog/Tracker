@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     db_file = tmp_path / "test_tracker.db"
     monkeypatch.setenv("TRACKER_DB_PATH", str(db_file))
+    monkeypatch.setenv("TRACKER_BACKUP_DIR", str(tmp_path / "backups"))
 
     from app.database import init_db
     from app.main import app
@@ -225,6 +226,7 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
 
     db_file = tmp_path / "persist.db"
     monkeypatch.setenv("TRACKER_DB_PATH", str(db_file))
+    monkeypatch.setenv("TRACKER_BACKUP_DIR", str(tmp_path / "backups"))
     init_db()
 
     # First backend lifecycle
@@ -247,13 +249,13 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
     with TestClient(app) as c2:
         day2 = c2.get("/api/day/today").json()
         assert day2["revision_topic"] == topic
-        assert day2["studied_seconds"] == 1500  # 25m persisted across restart
+        assert day2["studied_seconds"] == 3000  # 50m persisted across restart
         assert c2.get("/api/settings").json()["theme"] == "light"
 
         analytics = c2.get("/api/analytics").json()
-        assert analytics["lifetime"]["total_seconds"] == 1500
-        assert analytics["monthly"]["total_seconds"] == 1500
-        assert analytics["weekly"]["total_seconds"] == 1500
+        assert analytics["lifetime"]["total_seconds"] == 3000
+        assert analytics["monthly"]["total_seconds"] == 3000
+        assert analytics["weekly"]["total_seconds"] == 3000
         assert len(analytics["calendar"]) >= 1
 
         assert c2.get("/api/export?format=csv").status_code == 200
@@ -297,12 +299,16 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
 
 
 def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(client: TestClient):
-    # Complete all today's tasks (340m with 25m*4 + 25m + 90m + 45m + 45m + 30m = 335m)
+    # Verify default DSA Revision is 50m (4*25 + 50 = 150m DSA)
+    assert client.get("/api/settings").json()["dsa_revision_minutes"] == 50
+
+    # Complete all today's tasks (4*25 + 50 + 90 + 45 + 45 + 30 = 360m = 6h)
     day = client.get("/api/day/today").json()
+    assert sum(t["target_minutes"] for t in day["tasks"]) == 360
     for t in day["tasks"]:
         assert client.patch(f"/api/tasks/{t['id']}", json={"status": "completed"}).status_code == 200
 
-    # Add 60 minutes extra DSA study for today
+    # Add 60 minutes extra DSA study for today -> 420m = 7h (116.7%)
     extra = client.post(
         "/api/extra-study",
         json={
@@ -316,11 +322,12 @@ def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(clien
     extra_id = extra.json()["id"]
 
     day_after = client.get("/api/day/today").json()
-    assert day_after["checklist_seconds"] == 335 * 60
+    assert day_after["checklist_seconds"] == 360 * 60
     assert day_after["extra_seconds"] == 3600
-    assert day_after["studied_seconds"] == (335 + 60) * 60
-    # Exceeding 360m (6h) daily target -> >100%
+    assert day_after["studied_seconds"] == 420 * 60
     assert day_after["progress_percent"] > 100.0
+    # Daily Study Score remains capped at <= 100 even when extra study exceeds 100%
+    assert 0.0 <= day_after["daily_score"]["today_score"] <= 100.0
 
     # Add extra study for a previous date (2026-12-01) -> must NOT affect today's total!
     past_extra = client.post(
@@ -333,7 +340,7 @@ def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(clien
         },
     )
     assert past_extra.status_code == 200
-    assert client.get("/api/day/today").json()["studied_seconds"] == (335 + 60) * 60
+    assert client.get("/api/day/today").json()["studied_seconds"] == 420 * 60
     assert client.get("/api/day/2026-12-01").json()["studied_seconds"] == 45 * 60
 
     # Edit today's extra entry to 90 minutes, then verify analytics filters
@@ -356,3 +363,120 @@ def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(clien
     # Delete today's extra entry and verify reversal
     assert client.delete(f"/api/extra-study/{extra_id}").status_code == 200
     assert client.get("/api/day/today").json()["extra_seconds"] == 0
+
+
+def test_coin_rewards_carry_forward_recalculation_and_no_paused_coins(client: TestClient):
+    from app.database import db_session
+    from app.time_utils import utc_now
+
+    # 59 minutes = 0 coins
+    e1 = client.post(
+        "/api/extra-study",
+        json={"subject_key": "dsa", "duration_minutes": 59, "study_date": "2026-12-01"},
+    ).json()
+    assert client.get("/api/coins").json()["total_coins"] == 0
+
+    # Add 1 more minute on a different date (carry forward across days!) -> 60m = 1 coin
+    e2 = client.post(
+        "/api/extra-study",
+        json={"subject_key": "sql", "duration_minutes": 1, "study_date": "2026-12-02"},
+    ).json()
+    coins = client.get("/api/coins").json()
+    assert coins["total_coins"] == 1
+    assert coins["remaining_minutes_toward_next"] == 0
+
+    # 150 total minutes -> 2 coins + 30/60 remaining
+    e3 = client.post(
+        "/api/extra-study",
+        json={"subject_key": "dsa", "duration_minutes": 90, "study_date": "2026-12-03"},
+    ).json()
+    coins = client.get("/api/coins").json()
+    assert coins["total_coins"] == 2
+    assert coins["remaining_minutes_toward_next"] == 30
+
+    # Delete 60+ minutes -> coins decrease automatically (150 - 90 = 60m = 1 coin)
+    assert client.delete(f"/api/extra-study/{e3['id']}").status_code == 200
+    assert client.get("/api/coins").json()["total_coins"] == 1
+
+    # Edit historical entry (59 -> 19) -> total 20m -> 0 coins!
+    assert client.put(f"/api/extra-study/{e1['id']}", json={"duration_minutes": 19}).status_code == 200
+    assert client.get("/api/coins").json()["total_coins"] == 0
+
+    # Running/paused unstopped timer MUST NOT award coins
+    assert client.post("/api/timers/dsa_q1/start", json={}).status_code == 200
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE timer_state SET started_at = ? WHERE timer_key = 'dsa_q1'",
+            ((utc_now() - timedelta(minutes=70)).isoformat(),),
+        )
+    assert client.post("/api/timers/dsa_q1/pause", json={}).status_code == 200
+    assert client.get("/api/coins").json()["total_coins"] == 0
+
+
+def test_journal_heatmap_personal_best_backlog_age_backups_and_exports(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app import services
+
+    monkeypatch.setenv("TRACKER_BACKUP_DIR", str(tmp_path / "backups"))
+
+    # Study Journal CRUD + Search + Date Filter
+    j = client.post(
+        "/api/journal",
+        json={
+            "entry_date": "2026-12-03",
+            "studied_text": "Binary Search on Answer",
+            "understood_text": "Monotonic predicate invariant",
+            "difficult_text": "Off-by-one bounds",
+            "revise_text": "Aggressive Cows",
+            "improve_text": "Dry run edge cases",
+            "general_notes": "Solid session",
+        },
+    )
+    assert j.status_code == 200
+    jid = j.json()["id"]
+    assert len(client.get("/api/journal?q=Monotonic").json()["entries"]) == 1
+    assert client.put(f"/api/journal/{jid}", json={"general_notes": "Updated note"}).status_code == 200
+
+    # Extra study + Personal Best recalculation
+    e = client.post(
+        "/api/extra-study",
+        json={"subject_key": "dsa", "duration_minutes": 120, "study_date": "2026-12-03"},
+    ).json()
+    pb1 = client.get("/api/personal-best").json()
+    assert pb1["records"]["highest_day"]["hours"] == 2.0
+    assert pb1["records"]["most_coins_day"]["coins"] == 2
+
+    # Delete entry -> Personal Best must drop back (never keep stale false record!)
+    assert client.delete(f"/api/extra-study/{e['id']}").status_code == 200
+    pb2 = client.get("/api/personal-best").json()
+    assert pb2["records"]["highest_day"] is None
+    assert pb2["records"]["most_coins_day"] is None
+
+    # Heatmap & Period filtering
+    hm = client.get("/api/heatmap?year=2026").json()
+    assert hm["year"] == 2026
+    assert len(hm["days"]) == 365
+
+    assert client.get("/api/analytics?period=holiday").status_code == 200
+    assert client.get("/api/analytics?period=semester4").status_code == 200
+
+    # Backlog Age verification (Dec 3 -> Dec 6 = 3 days old)
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-06")
+    bl_res = client.get("/api/backlog?status=pending&age=1-3").json()["items"]
+    assert len(bl_res) > 0
+    assert all(item["age_days"] == 3 and item["age_label"] == "3 days old" for item in bl_res)
+
+    # Manual Backup & Restore
+    bk = client.post("/api/backups")
+    assert bk.status_code == 200
+    filename = bk.json()["filename"]
+    assert len(client.get("/api/backups").json()["backups"]) >= 1
+    assert client.post("/api/backups/restore", json={"filename": filename, "confirmation": "RESTORE"}).status_code == 200
+
+    # All Export formats
+    for fmt in ("csv", "json", "coins_csv", "journal_json", "analytics_json"):
+        assert client.get(f"/api/export?format={fmt}").status_code == 200
+
+    # Delete Journal Entry
+    assert client.delete(f"/api/journal/{jid}").status_code == 200

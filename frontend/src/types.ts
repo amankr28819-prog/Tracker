@@ -8,6 +8,24 @@ export type ExtraStudySubject =
   | "english"
   | "other";
 
+export type NavPage =
+  | "dashboard"
+  | "checklist"
+  | "dsa"
+  | "deep_learning"
+  | "advanced_ml"
+  | "sql"
+  | "english"
+  | "backlog"
+  | "analytics"
+  | "heatmap"
+  | "calendar"
+  | "history"
+  | "journal"
+  | "personal_best"
+  | "coins"
+  | "settings";
+
 export interface SubjectConfig {
   key: string;
   name: string;
@@ -24,10 +42,23 @@ export interface DsaDetails {
   is_revision: boolean;
   topic: string;
   question_name: string;
+  leetcode_number: string;
   leetcode_url: string;
   difficulty: "" | "Easy" | "Medium" | "Hard";
   time_spent_minutes: number;
   notes: string;
+}
+
+export interface DsaRevisionHistoryItem {
+  id: number;
+  revision_date: string;
+  topic: string;
+  question_name: string;
+  leetcode_number: string;
+  leetcode_url: string;
+  difficulty: string;
+  notes: string;
+  created_at: string;
 }
 
 export interface DailyTask {
@@ -70,6 +101,9 @@ export interface BacklogItem {
   task_title: string;
   original_target_minutes: number;
   status: "pending" | "completed" | "skipped";
+  carry_forward_count: number;
+  age_days: number;
+  age_label: string;
   completion_mode: "quick" | "stopwatch" | null;
   credited_seconds: number;
   resolved_date: string | null;
@@ -90,6 +124,19 @@ export interface ManualStudyEntry {
   updated_at: string;
 }
 
+export interface JournalEntry {
+  id: number;
+  entry_date: string;
+  studied_text: string;
+  understood_text: string;
+  difficult_text: string;
+  revise_text: string;
+  improve_text: string;
+  general_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SqlProgress {
   completed_days: number;
   target_days: number;
@@ -98,10 +145,31 @@ export interface SqlProgress {
   until_date?: string;
 }
 
+export interface CoinSummaryPayload {
+  total_coins: number;
+  coins_today: number;
+  coins_this_week: number;
+  coins_this_month: number;
+  total_eligible_seconds: number;
+  total_eligible_minutes: number;
+  remaining_minutes_toward_next: number;
+  minutes_per_coin: number;
+  coins_by_date: Record<string, number>;
+  date_progress: Array<{
+    date: string;
+    minutes_studied: number;
+    cumulative_minutes: number;
+    coins_earned: number;
+    cumulative_coins: number;
+    carry_forward_minutes: number;
+  }>;
+}
+
 export interface DayPayload {
   date: string;
   today: string;
   is_today: boolean;
+  semester_period: "holiday" | "semester4";
   revision_topic: string | null;
   notes: string;
   daily_target_minutes: number;
@@ -112,6 +180,7 @@ export interface DayPayload {
   remaining_seconds: number;
   progress_percent: number;
   extra_entries: ManualStudyEntry[];
+  journal_entries: JournalEntry[];
   lifetime_total_seconds: number;
   subject_seconds: Record<string, number>;
   completed_tasks_count: number;
@@ -125,6 +194,29 @@ export interface DayPayload {
   countdown_progress_percent: number;
   streak_days: number;
   streak_min_minutes: number;
+  coin_summary: {
+    total_coins: number;
+    coins_today: number;
+    coins_earned_on_date: number;
+    remaining_minutes_toward_next: number;
+    total_eligible_minutes: number;
+  };
+  daily_score: {
+    score: number;
+    today_score: number;
+    yesterday_score: number;
+    weekly_average_score: number;
+    best_score: { score: number; date: string } | null;
+    formula: string;
+  };
+  weekly_consistency: {
+    weekly_consistency_percent: number;
+    days_meeting_min_this_week: number;
+    days_studied_this_week: number;
+    consistency_min_minutes: number;
+    longest_streak_days: number;
+    total_qualifying_days: number;
+  };
   sql_progress: SqlProgress;
   motivational_message: string;
   tasks: DailyTask[];
@@ -138,8 +230,11 @@ export interface SettingsPayload {
   start_date: string;
   daily_target_minutes: number;
   auto_sync_daily_target: boolean;
+  dsa_new_question_minutes: number;
   dsa_revision_minutes: number;
   streak_min_minutes: number;
+  weekly_consistency_min_minutes: number;
+  score_min_minutes: number;
   timezone: string;
   theme: ThemeMode;
   daily_reminder_enabled: boolean;
@@ -165,10 +260,80 @@ export interface DlCourseResponse {
 }
 
 export type AnalyticsRangeType = "today" | "7d" | "30d" | "all" | "custom";
+export type SemesterPeriodFilter = "all" | "holiday" | "semester4";
+
+export interface ScoreHistoryEntry {
+  date: string;
+  score: number;
+  target_component: number;
+  task_component: number;
+  consistency_component: number;
+  actual_minutes: number;
+  target_minutes: number;
+}
+
+export interface ConsistencySummary {
+  current_streak_days: number;
+  longest_streak_days: number;
+  longest_streak_range: { start_date: string; end_date: string } | null;
+  total_qualifying_days: number;
+  consistency_min_minutes: number;
+  days_studied_this_week: number;
+  days_meeting_min_this_week: number;
+  days_meeting_full_target_this_week: number;
+  weekly_consistency_percent: number;
+  weekly_total_seconds: number;
+  weekly_average_seconds: number;
+  best_study_day_this_week: { date: string; total_seconds: number } | null;
+  weekly_history: Array<{
+    week_start: string;
+    week_end: string;
+    total_seconds: number;
+    hours: number;
+    days_meeting_min: number;
+    days_studied: number;
+    consistency_percent: number;
+  }>;
+}
+
+export interface PersonalBestRecords {
+  highest_day: { seconds: number; hours: number; date: string; is_today: boolean } | null;
+  highest_week: { seconds: number; hours: number; start_date: string; end_date: string } | null;
+  highest_month: { seconds: number; hours: number; month_key: string; month_label: string } | null;
+  highest_score: { score: number; date: string } | null;
+  longest_streak: { days: number; start_date?: string; end_date?: string } | null;
+  most_dsa_questions_day: { count: number; date: string } | null;
+  most_consistent_week: {
+    consistency_percent: number;
+    days_met: number;
+    start_date: string;
+    end_date: string;
+  } | null;
+  most_coins_day: { coins: number; date: string } | null;
+}
+
+export interface HeatmapPayload {
+  year: number;
+  available_years: number[];
+  total_seconds: number;
+  active_days: number;
+  days: Array<{
+    date: string;
+    total_seconds: number;
+    hours: number;
+    target_minutes: number;
+    completion_percent: number;
+    coins_earned: number;
+    completed_tasks: number;
+    total_tasks: number;
+    intensity: 0 | 1 | 2 | 3 | 4;
+  }>;
+}
 
 export interface AnalyticsPayload {
   filter: {
     range_type: AnalyticsRangeType;
+    period: SemesterPeriodFilter;
     start_date: string;
     end_date: string;
     total_seconds: number;
@@ -225,11 +390,15 @@ export interface AnalyticsPayload {
     completed_revision_questions: number;
     task_completion_percent: number;
     streak_days: number;
+    total_eligible_minutes: number;
+    total_coins: number;
   };
   weekly: {
     start_date: string;
     end_date: string;
     total_seconds: number;
+    prev_week_total_seconds: number;
+    delta_vs_prev_week_percent: number | null;
     daily_average_seconds: number;
     most_productive_day: {
       date: string;
@@ -238,7 +407,13 @@ export interface AnalyticsPayload {
     } | null;
     by_subject_seconds: Record<string, number>;
     completed_dsa_questions: number;
+    completed_revisions: number;
+    backlog_created: number;
+    backlog_completed: number;
     backlog_remaining: number;
+    average_score: number;
+    consistency_percent: number;
+    coins_earned: number;
     days: Array<{
       date: string;
       label: string;
@@ -256,6 +431,17 @@ export interface AnalyticsPayload {
     total_seconds: number;
     by_subject_seconds: Record<string, number>;
   };
+  coins: CoinSummaryPayload;
+  scores: {
+    today_score: number;
+    yesterday_score: number;
+    weekly_average_score: number;
+    best_score: { score: number; date: string } | null;
+    formula: string;
+    history: ScoreHistoryEntry[];
+  };
+  consistency: ConsistencySummary;
+  personal_best: PersonalBestRecords;
   calendar: Array<{
     date: string;
     total_seconds: number;
@@ -279,7 +465,21 @@ export interface HistoryDaySummary {
   pending_tasks: number;
   dsa_completed: number;
   backlog_created_count: number;
+  coins_earned: number;
+  daily_score: number;
+  has_journal: boolean;
   notes: string;
+}
+
+export interface BackupListResponse {
+  backup_dir: string;
+  backups: Array<{
+    id: number;
+    filename: string;
+    backup_type: string;
+    size_bytes: number;
+    created_at: string;
+  }>;
 }
 
 export interface TimerConflictResponse {
