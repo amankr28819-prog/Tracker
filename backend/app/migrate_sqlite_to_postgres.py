@@ -29,7 +29,6 @@ from .database import (
 )
 
 MIGRATION_TABLES = [
-    "owner_accounts",
     "settings",
     "semester_periods",
     "subjects",

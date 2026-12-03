@@ -809,7 +809,7 @@ def _restore_postgres_snapshot(conn: DBConnection, filename: str) -> dict[str, A
     # Safety pre-restore snapshot before modifying live tables
     create_db_backup(conn, backup_type="pre_restore")
 
-    # Clear target tables in reverse dependency order, preserving owner_accounts, auth_sessions & backup_records
+    # Clear target tables in reverse dependency order, preserving backup_records
     for table in reversed(_SNAPSHOT_TABLES):
         conn.execute(f"DELETE FROM {table}")
 

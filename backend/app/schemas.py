@@ -223,14 +223,3 @@ class JournalEntryUpdate(BaseModel):
 class BackupRestoreRequest(BaseModel):
     filename: str
     confirmation: str
-
-
-class LoginRequest(BaseModel):
-    identifier: str = Field(..., min_length=1, max_length=160)
-    password: str = Field(..., min_length=1, max_length=256)
-
-
-class InitialOwnerSetupRequest(BaseModel):
-    email: str = Field(..., min_length=5, max_length=160)
-    username: str = Field(default="Aman", min_length=1, max_length=60)
-    password: str = Field(..., min_length=8, max_length=256)

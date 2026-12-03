@@ -736,10 +736,10 @@ export const SettingsPage: React.FC = () => {
             <div>
               <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                 <FileText className="h-3.5 w-3.5 text-indigo-500" />
-                Private Study Attachments
+                Study Attachments
               </h3>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Allowed: PNG, JPEG, WEBP, PDF, TXT, MD (max 10 MB). Stored via configured persistent cloud object storage &amp; owner-authenticated downloads.
+                Allowed: PNG, JPEG, WEBP, PDF, TXT, MD (max 10 MB). Stored via configured persistent cloud object storage with SHA-256 verification.
               </p>
             </div>
           </div>

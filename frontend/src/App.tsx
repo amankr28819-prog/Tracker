@@ -8,7 +8,6 @@ import {
   Coins,
   Command,
   HelpCircle,
-  LogOut,
   Menu,
   Moon,
   RefreshCw,
@@ -17,9 +16,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { AuthProvider, useAuth } from "./context/AuthContext";
 import { StudyProvider, useStudy } from "./context/StudyContext";
-import { LoginPage } from "./components/LoginPage";
 import { Sidebar } from "./components/Sidebar";
 import { FocusModeOverlay } from "./components/FocusModeOverlay";
 import { CommandPalette, ShortcutsHelpModal } from "./components/CommandPalette";
@@ -60,7 +57,6 @@ const PAGE_TITLES: Record<NavPage, string> = {
 };
 
 const AppShell: React.FC = () => {
-  const { owner, logout } = useAuth();
   const {
     dayData,
     loading,
@@ -187,7 +183,7 @@ const AppShell: React.FC = () => {
   }
 
   const isLight = settings?.theme === "light";
-  const displayName = owner?.username || settings?.user_name || "Aman";
+  const displayName = settings?.user_name || "Aman";
   const totalCoins = dayData?.coin_summary?.total_coins ?? 0;
 
   return (
@@ -343,7 +339,7 @@ const AppShell: React.FC = () => {
               <Settings className="h-3.5 w-3.5" />
             </button>
 
-            {/* User Name Branding & Sign Out */}
+            {/* User Name Branding */}
             <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1">
               <span className="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[11px] font-semibold text-white">
                 {displayName.charAt(0).toUpperCase()}
@@ -352,17 +348,6 @@ const AppShell: React.FC = () => {
                 {displayName}
               </span>
             </div>
-
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-red-500/40 hover:text-red-500"
-              title="Sign Out"
-              aria-label="Sign Out"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Sign Out</span>
-            </button>
           </div>
         </header>
 
@@ -483,57 +468,11 @@ const AppShell: React.FC = () => {
   );
 };
 
-const AuthGate: React.FC = () => {
-  const { authenticated, loading } = useAuth();
-
-  useEffect(() => {
-    try {
-      const cached = localStorage.getItem("tracker_theme");
-      const root = document.documentElement;
-      if (cached === "light") {
-        root.classList.remove("dark");
-        root.classList.add("light");
-      } else {
-        root.classList.add("dark");
-        root.classList.remove("light");
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-app)]">
-        <div className="text-center space-y-3">
-          <img
-            src="/logo.png"
-            alt="Tracker Logo"
-            className="mx-auto h-14 w-auto rounded-lg bg-white/95 p-1 object-contain shadow-sm"
-          />
-          <div className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
-          <p className="text-xs text-[var(--text-muted)]">Verifying private session...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!authenticated) {
-    return <LoginPage />;
-  }
-
+export function App() {
   return (
     <StudyProvider>
       <AppShell />
     </StudyProvider>
-  );
-};
-
-export function App() {
-  return (
-    <AuthProvider>
-      <AuthGate />
-    </AuthProvider>
   );
 }
 

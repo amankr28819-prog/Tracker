@@ -1,7 +1,6 @@
 import type {
   AnalyticsPayload,
   AnalyticsRangeType,
-  AuthStatusResponse,
   BacklogItem,
   BackupListResponse,
   CoinSummaryPayload,
@@ -16,7 +15,6 @@ import type {
   HeatmapPayload,
   HistoryDaySummary,
   JournalEntry,
-  LoginResponse,
   ManualStudyEntry,
   PersonalBestRecords,
   ScoreHistoryEntry,
@@ -58,9 +56,6 @@ interface QueuedMutation {
   label: string;
   createdAt: string;
 }
-
-let csrfToken: string | null = null;
-let unauthorizedHandler: (() => void) | null = null;
 
 function readOfflineQueue(): QueuedMutation[] {
   try {
@@ -108,14 +103,6 @@ export function getSyncState(): SyncStatusState {
   return syncState;
 }
 
-export function setCsrfToken(token: string | null): void {
-  csrfToken = token;
-}
-
-export function setUnauthorizedHandler(fn: (() => void) | null): void {
-  unauthorizedHandler = fn;
-}
-
 function makeIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -129,7 +116,6 @@ async function sleep(ms: number): Promise<void> {
 
 async function rawFetch(path: string, options?: RequestInit): Promise<Response> {
   const method = (options?.method || "GET").toUpperCase();
-  const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   const isBodyFormData = typeof FormData !== "undefined" && options?.body instanceof FormData;
 
   const headers: Record<string, string> = {
@@ -137,14 +123,9 @@ async function rawFetch(path: string, options?: RequestInit): Promise<Response> 
     ...(options?.headers ? (options.headers as Record<string, string>) : {}),
   };
 
-  if (isMutation && csrfToken) {
-    headers["X-CSRF-Token"] = csrfToken;
-  }
-
   return fetch(`${API_BASE}${path}`, {
     ...options,
     method,
-    credentials: "include",
     headers,
   });
 }
@@ -160,7 +141,7 @@ async function request<T>(
 ): Promise<T> {
   const method = (options?.method || "GET").toUpperCase();
   const isMutation = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-  const trackSync = isMutation && !options?.skipSyncIndicator && !path.startsWith("/auth/");
+  const trackSync = isMutation && !options?.skipSyncIndicator;
 
   if (
     options?.queueOnOffline &&
@@ -205,24 +186,6 @@ async function request<T>(
 
       const res = await rawFetch(path, { ...options, headers });
 
-      if (res.status === 401) {
-        if (!path.startsWith("/auth/")) {
-          csrfToken = null;
-          unauthorizedHandler?.();
-        }
-        let message = "Authentication required.";
-        try {
-          const data = await res.json();
-          if (data?.detail) message = String(data.detail);
-        } catch {
-          // ignore
-        }
-        if (trackSync) {
-          notifySync({ status: "error", message });
-        }
-        throw new ApiError(message, 401);
-      }
-
       if (method === "GET" && (res.status === 502 || res.status === 503 || res.status === 504) && attempt + 1 < maxAttempts) {
         await sleep(350 * (attempt + 1));
         continue;
@@ -264,10 +227,7 @@ async function request<T>(
         continue;
       }
       if (isNetworkFailure) {
-        if (
-          options?.queueOnOffline &&
-          typeof options.body === "string"
-        ) {
+        if (options?.queueOnOffline && typeof options.body === "string") {
           const queue = readOfflineQueue();
           queue.push({
             id: makeIdempotencyKey(),
@@ -329,13 +289,6 @@ export async function flushOfflineQueue(): Promise<{ synced: number; conflicts: 
         body: item.body,
         headers,
       });
-      if (res.status === 401) {
-        remaining.push(...queue.slice(i));
-        writeOfflineQueue(remaining);
-        unauthorizedHandler?.();
-        notifySync({ status: "error", queuedCount: remaining.length, message: "Session expired." });
-        return { synced, conflicts };
-      }
       if (res.status === 404 || res.status === 409 || res.status === 400) {
         let detail = `Conflict syncing "${item.label}"`;
         try {
@@ -380,12 +333,8 @@ export async function flushOfflineQueue(): Promise<{ synced: number; conflicts: 
   return { synced, conflicts };
 }
 
-export async function downloadWithAuth(path: string, fallbackFilename: string): Promise<void> {
+export async function downloadFileFromApi(path: string, fallbackFilename: string): Promise<void> {
   const res = await rawFetch(path, { method: "GET" });
-  if (res.status === 401) {
-    unauthorizedHandler?.();
-    throw new Error("Session expired. Please sign in again.");
-  }
   if (!res.ok) {
     let message = `Download failed (${res.status})`;
     try {
@@ -408,27 +357,6 @@ export async function downloadWithAuth(path: string, fallbackFilename: string): 
 }
 
 export const api = {
-  // Authentication (Private Single Owner)
-  getAuthStatus: () => request<AuthStatusResponse>("/auth/status", { skipSyncIndicator: true }),
-  login: (identifier: string, password: string) =>
-    request<LoginResponse>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ identifier, password }),
-      skipSyncIndicator: true,
-    }),
-  setupOwner: (email: string, username: string, password: string) =>
-    request<LoginResponse>("/auth/setup", {
-      method: "POST",
-      body: JSON.stringify({ email, username, password }),
-      skipSyncIndicator: true,
-    }),
-  logout: () =>
-    request<{ authenticated: boolean }>("/auth/logout", {
-      method: "POST",
-      skipSyncIndicator: true,
-    }),
-
-  // Study Core
   getToday: () => request<DayPayload>("/day/today"),
   ensureDay: () => request<DayPayload>("/day/ensure", { method: "POST" }),
   getDay: (dateStr: string) => request<DayPayload>(`/day/${dateStr}`),
@@ -636,7 +564,7 @@ export const api = {
       body: JSON.stringify({ filename, confirmation }),
     }),
   downloadBackup: (filename: string) =>
-    downloadWithAuth(`/backups/${encodeURIComponent(filename)}/download`, filename),
+    downloadFileFromApi(`/backups/${encodeURIComponent(filename)}/download`, filename),
 
   listFiles: () => request<{ files: UploadedFileItem[] }>("/files"),
   uploadFile: (file: File, category = "attachment", notes = "") => {
@@ -650,7 +578,7 @@ export const api = {
     });
   },
   downloadFile: (fileId: number, filename: string) =>
-    downloadWithAuth(`/files/${fileId}`, filename),
+    downloadFileFromApi(`/files/${fileId}`, filename),
   deleteFile: (fileId: number) =>
     request<{ deleted: boolean }>(`/files/${fileId}`, {
       method: "DELETE",
@@ -665,7 +593,7 @@ export const api = {
   downloadExport: (
     format: "csv" | "json" | "coins_csv" | "journal_json" | "analytics_json",
     filename: string
-  ) => downloadWithAuth(`/export?format=${format}`, filename),
+  ) => downloadFileFromApi(`/export?format=${format}`, filename),
 
   exportUrl: (
     format: "csv" | "json" | "coins_csv" | "journal_json" | "analytics_json"

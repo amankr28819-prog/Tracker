@@ -218,36 +218,6 @@ def build_schema_sql(dialect: str) -> str:
     bigint_type = "BIGINT" if dialect == "postgres" else "INTEGER"
 
     return f"""
-        CREATE TABLE IF NOT EXISTS owner_accounts (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            email TEXT NOT NULL UNIQUE,
-            username TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            last_login_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS auth_sessions (
-            id {pk_auto},
-            session_id_hash TEXT NOT NULL UNIQUE,
-            owner_id INTEGER NOT NULL REFERENCES owner_accounts(id) ON DELETE CASCADE,
-            csrf_token TEXT NOT NULL,
-            user_agent TEXT NOT NULL DEFAULT '',
-            ip_address TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL,
-            expires_at TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL,
-            revoked_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS login_attempts (
-            ip_address TEXT PRIMARY KEY,
-            failed_count INTEGER NOT NULL DEFAULT 0,
-            window_start TEXT NOT NULL,
-            locked_until TEXT
-        );
-
         CREATE TABLE IF NOT EXISTS idempotency_keys (
             key TEXT PRIMARY KEY,
             endpoint TEXT NOT NULL,
@@ -476,8 +446,6 @@ def build_schema_sql(dialect: str) -> str:
 
 def _build_indexes_sql() -> str:
     return """
-        CREATE INDEX IF NOT EXISTS idx_auth_sessions_hash ON auth_sessions(session_id_hash);
-        CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
         CREATE INDEX IF NOT EXISTS idx_daily_tasks_date ON daily_tasks(date);
         CREATE INDEX IF NOT EXISTS idx_study_sessions_date ON study_sessions(study_date);
         CREATE INDEX IF NOT EXISTS idx_study_sessions_task_id ON study_sessions(task_id);
@@ -538,34 +506,7 @@ def init_db() -> None:
         conn.executescript(_build_indexes_sql())
 
         seed_defaults(conn)
-        _sync_owner_from_env(conn)
         _apply_data_migrations(conn)
-
-
-def _sync_owner_from_env(conn: DBConnection) -> None:
-    """Sync the single owner_accounts(id=1) row when configured in environment."""
-    cfg = get_config()
-    if not (cfg.owner_email and cfg.owner_password_hash):
-        return
-    now_iso = utc_now_iso()
-    existing = conn.execute("SELECT * FROM owner_accounts WHERE id = 1").fetchone()
-    if existing:
-        conn.execute(
-            """
-            UPDATE owner_accounts
-            SET email = ?, username = ?, password_hash = ?, updated_at = ?
-            WHERE id = 1
-            """,
-            (cfg.owner_email, cfg.owner_username, cfg.owner_password_hash, now_iso),
-        )
-    else:
-        conn.execute(
-            """
-            INSERT INTO owner_accounts (id, email, username, password_hash, created_at, updated_at, last_login_at)
-            VALUES (1, ?, ?, ?, ?, ?, NULL)
-            """,
-            (cfg.owner_email, cfg.owner_username, cfg.owner_password_hash, now_iso, now_iso),
-        )
 
 
 def sync_semester_periods(conn: DBConnection, start_date: str, sem_start_date: str | None) -> None:
@@ -714,4 +655,18 @@ def _apply_data_migrations(conn: DBConnection) -> None:
         conn.execute(
             "INSERT INTO schema_migrations (key, applied_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
             (migration_key, utc_now_iso()),
+        )
+
+    cleanup_key = "remove_auth_tables_v1"
+    cleanup_applied = conn.execute(
+        "SELECT 1 FROM schema_migrations WHERE key = ?",
+        (cleanup_key,),
+    ).fetchone()
+    if not cleanup_applied:
+        conn.execute("DROP TABLE IF EXISTS auth_sessions")
+        conn.execute("DROP TABLE IF EXISTS login_attempts")
+        conn.execute("DROP TABLE IF EXISTS owner_accounts")
+        conn.execute(
+            "INSERT INTO schema_migrations (key, applied_at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (cleanup_key, utc_now_iso()),
         )

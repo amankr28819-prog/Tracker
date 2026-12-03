@@ -1,9 +1,3 @@
-databases:
-  - name: tracker-db
-    plan: free
-    databaseName: tracker
-    user: tracker_owner
-
 services:
   - type: web
     name: tracker-api
@@ -17,22 +11,8 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: tracker-db
-          property: connectionString
-      - key: SECRET_KEY
-        generateValue: true
-      - key: OWNER_EMAIL
         sync: false
-      - key: OWNER_USERNAME
-        value: Aman
-      - key: OWNER_PASSWORD_HASH
-        sync: false
-      - key: ALLOW_INITIAL_SETUP
-        value: "false"
       - key: FRONTEND_URL
         sync: false
       - key: CORS_ORIGINS
         sync: false
-      - key: SESSION_TTL_HOURS
-        value: "168"

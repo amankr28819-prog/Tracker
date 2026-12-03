@@ -511,28 +511,6 @@ export interface UploadedFileItem {
   created_at: string;
 }
 
-export interface AuthOwner {
-  id: number;
-  email: string;
-  username: string;
-}
-
-export interface AuthStatusResponse {
-  authenticated: boolean;
-  setup_required: boolean;
-  public_registration_enabled: boolean;
-  can_bootstrap: boolean;
-  owner: AuthOwner | null;
-  csrf_token: string | null;
-}
-
-export interface LoginResponse {
-  authenticated: boolean;
-  owner: AuthOwner;
-  csrf_token: string;
-  expires_at: string;
-}
-
 export type SyncStatusKind = "idle" | "saving" | "saved" | "offline" | "error";
 
 export interface SyncStatusState {
