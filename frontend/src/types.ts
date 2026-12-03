@@ -31,6 +31,8 @@ export interface DailyTask {
   task_type: "dsa_new" | "dsa_revision" | "session";
   target_minutes: number;
   status: "pending" | "completed";
+  completion_mode: "quick" | "stopwatch" | null;
+  credited_seconds: number;
   completed_at: string | null;
   notes: string;
   sort_order: number;
@@ -41,6 +43,7 @@ export interface TimerState {
   timer_key: string;
   subject_key: string;
   task_key: string | null;
+  backlog_item_id: number | null;
   label: string;
   status: "idle" | "running" | "paused";
   started_at: string | null;
@@ -59,6 +62,8 @@ export interface BacklogItem {
   task_title: string;
   original_target_minutes: number;
   status: "pending" | "completed" | "skipped";
+  completion_mode: "quick" | "stopwatch" | null;
+  credited_seconds: number;
   resolved_date: string | null;
   resolved_at: string | null;
   notes: string;
@@ -82,6 +87,7 @@ export interface DayPayload {
   studied_seconds: number;
   remaining_seconds: number;
   progress_percent: number;
+  lifetime_total_seconds: number;
   subject_seconds: Record<string, number>;
   completed_tasks_count: number;
   pending_tasks_count: number;
@@ -89,6 +95,9 @@ export interface DayPayload {
   backlog_created_from_day: BacklogItem[];
   days_until_sem4: number | null;
   semester_start_date: string | null;
+  total_holiday_days: number;
+  elapsed_holiday_days: number;
+  countdown_progress_percent: number;
   streak_days: number;
   streak_min_minutes: number;
   sql_progress: SqlProgress;
@@ -104,6 +113,7 @@ export interface SettingsPayload {
   start_date: string;
   daily_target_minutes: number;
   auto_sync_daily_target: boolean;
+  dsa_revision_minutes: number;
   streak_min_minutes: number;
   timezone: string;
   theme: ThemeMode;
@@ -138,13 +148,17 @@ export interface AnalyticsPayload {
     completed_tasks_count: number;
     pending_tasks_count: number;
     backlog_pending_count: number;
+    task_completion_percent: number;
   };
   lifetime: {
     start_date: string;
     total_seconds: number;
+    daily_average_seconds: number;
     by_subject_seconds: Record<string, number>;
     completed_dsa_questions: number;
     completed_revision_questions: number;
+    task_completion_percent: number;
+    streak_days: number;
   };
   weekly: {
     start_date: string;
@@ -166,6 +180,13 @@ export interface AnalyticsPayload {
       hours: number;
       subjects: Record<string, number>;
     }>;
+  };
+  monthly: {
+    month_label: string;
+    start_date: string;
+    end_date: string;
+    total_seconds: number;
+    by_subject_seconds: Record<string, number>;
   };
   calendar: Array<{
     date: string;

@@ -27,8 +27,10 @@ from .services import (
     get_settings_row,
     handle_timer_action,
     regenerate_revision_topic,
+    resolve_backlog_item_with_ledger,
     serialize_timers,
     sync_today_tasks_with_settings,
+    update_daily_task_with_ledger,
 )
 from .time_utils import local_today_str, utc_now_iso
 
@@ -41,7 +43,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Tracker Study API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Tracker Study API", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -116,33 +118,15 @@ def regenerate_topic(date_str: str):
 @app.patch("/api/tasks/{task_id}")
 def update_task(task_id: int, payload: TaskUpdate):
     with db_session() as conn:
-        task = conn.execute(
-            "SELECT * FROM daily_tasks WHERE id = ?", (task_id,)
-        ).fetchone()
-        if not task:
-            raise HTTPException(status_code=404, detail="Task not found")
-
-        new_status = payload.status if payload.status is not None else task["status"]
-        completed_at = task["completed_at"]
-        if payload.status == "completed" and task["status"] != "completed":
-            completed_at = utc_now_iso()
-        elif payload.status == "pending":
-            completed_at = None
-
-        new_notes = payload.notes if payload.notes is not None else task["notes"]
-
-        conn.execute(
-            """
-            UPDATE daily_tasks
-            SET status = ?, completed_at = ?, notes = ?
-            WHERE id = ?
-            """,
-            (new_status, completed_at, new_notes, task_id),
-        )
-        updated = conn.execute(
-            "SELECT * FROM daily_tasks WHERE id = ?", (task_id,)
-        ).fetchone()
-        return dict(updated)
+        try:
+            return update_daily_task_with_ledger(
+                conn,
+                task_id=task_id,
+                status=payload.status,
+                notes=payload.notes,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.patch("/api/dsa/questions/{task_id}")
@@ -236,55 +220,15 @@ def resolve_backlog_item(
     payload: Optional[BacklogActionRequest] = None,
 ):
     with db_session() as conn:
-        settings = get_settings_row(conn)
-        today_str = local_today_str(settings["timezone"] or "Asia/Kolkata")
-        item = conn.execute(
-            "SELECT * FROM backlog_items WHERE id = ?", (item_id,)
-        ).fetchone()
-        if not item:
-            raise HTTPException(status_code=404, detail="Backlog item not found")
-
-        now_iso = utc_now_iso()
-        notes = payload.notes if payload and payload.notes is not None else item["notes"]
-
-        if action == "complete":
-            conn.execute(
-                """
-                UPDATE backlog_items
-                SET status = 'completed', resolved_date = ?, resolved_at = ?, notes = ?
-                WHERE id = ?
-                """,
-                (today_str, now_iso, notes, item_id),
+        try:
+            return resolve_backlog_item_with_ledger(
+                conn,
+                item_id=item_id,
+                action=action,
+                notes=payload.notes if payload else None,
             )
-        elif action == "skip":
-            conn.execute(
-                """
-                UPDATE backlog_items
-                SET status = 'skipped', resolved_date = ?, resolved_at = ?, notes = ?
-                WHERE id = ?
-                """,
-                (today_str, now_iso, notes, item_id),
-            )
-        elif action == "reopen":
-            conn.execute(
-                """
-                UPDATE backlog_items
-                SET status = 'pending', resolved_date = NULL, resolved_at = NULL, notes = ?
-                WHERE id = ?
-                """,
-                (notes, item_id),
-            )
-
-        updated = conn.execute(
-            """
-            SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
-            FROM backlog_items b
-            LEFT JOIN subjects s ON s.key = b.subject_key
-            WHERE b.id = ?
-            """,
-            (item_id,),
-        ).fetchone()
-        return dict(updated)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/deep-learning/videos")
@@ -361,6 +305,7 @@ def _serialize_settings(conn):
         "start_date": settings["start_date"],
         "daily_target_minutes": int(settings["daily_target_minutes"]),
         "auto_sync_daily_target": bool(settings["auto_sync_daily_target"]),
+        "dsa_revision_minutes": int(settings["dsa_revision_minutes"]),
         "streak_min_minutes": int(settings["streak_min_minutes"]),
         "timezone": settings["timezone"],
         "theme": settings["theme"],
@@ -397,6 +342,7 @@ def update_settings(payload: SettingsUpdate):
             "user_name": str,
             "daily_target_minutes": int,
             "auto_sync_daily_target": lambda v: 1 if v else 0,
+            "dsa_revision_minutes": int,
             "streak_min_minutes": int,
             "timezone": str,
             "theme": str,
@@ -475,11 +421,11 @@ def reset_all_data(payload: ResetDataRequest):
     with db_session() as conn:
         conn.executescript(
             """
+            DELETE FROM study_sessions;
             DELETE FROM dsa_questions;
             DELETE FROM backlog_items;
             DELETE FROM daily_tasks;
             DELETE FROM daily_summaries;
-            DELETE FROM study_sessions;
             DELETE FROM dl_course_progress;
             DELETE FROM timer_state;
             DELETE FROM subjects;

@@ -10,7 +10,6 @@ from typing import Any
 
 from .time_utils import (
     DEFAULT_START_DATE,
-    local_today,
     local_today_str,
     parse_iso,
     split_interval_by_local_date,
@@ -83,6 +82,8 @@ def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str
         active_date = timer["active_date"]
         status = timer["status"]
         acc_sec = int(timer["accumulated_seconds"] or 0)
+        linked_task_id = _resolve_linked_task_id(conn, timer, active_date or today_str)
+        linked_backlog_id = timer["backlog_item_id"]
 
         if status == "paused":
             if active_date and active_date < today_str:
@@ -92,13 +93,15 @@ def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str
                     conn.execute(
                         """
                         INSERT INTO study_sessions (
-                            subject_key, timer_key, study_date, started_at, ended_at,
-                            duration_seconds, notes, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, 'Auto-saved at midnight rollover', ?)
+                            subject_key, timer_key, task_id, backlog_item_id, source,
+                            study_date, started_at, ended_at, duration_seconds, notes, created_at
+                        ) VALUES (?, ?, ?, ?, 'stopwatch', ?, ?, ?, ?, 'Auto-saved at midnight rollover', ?)
                         """,
                         (
                             timer["subject_key"],
                             timer["timer_key"],
+                            linked_task_id,
+                            linked_backlog_id,
                             active_date,
                             started_dt.isoformat(),
                             ended_dt.isoformat(),
@@ -128,13 +131,15 @@ def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str
                 conn.execute(
                     """
                     INSERT INTO study_sessions (
-                        subject_key, timer_key, study_date, started_at, ended_at,
-                        duration_seconds, notes, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'Auto-saved pre-midnight accumulated time', ?)
+                        subject_key, timer_key, task_id, backlog_item_id, source,
+                        study_date, started_at, ended_at, duration_seconds, notes, created_at
+                    ) VALUES (?, ?, ?, ?, 'stopwatch', ?, ?, ?, ?, 'Auto-saved pre-midnight accumulated time', ?)
                     """,
                     (
                         timer["subject_key"],
                         timer["timer_key"],
+                        linked_task_id,
+                        linked_backlog_id,
                         active_date,
                         (started_dt - timedelta(seconds=acc_sec)).isoformat(),
                         started_dt.isoformat(),
@@ -146,16 +151,19 @@ def _flush_timer_rollover(conn: sqlite3.Connection, tz_name: str, today_str: str
             today_seg_start: datetime | None = None
             for seg_date, seg_start, seg_end, seg_sec in segments:
                 if seg_date < today_str:
+                    seg_task_id = _resolve_linked_task_id(conn, timer, seg_date)
                     conn.execute(
                         """
                         INSERT INTO study_sessions (
-                            subject_key, timer_key, study_date, started_at, ended_at,
-                            duration_seconds, notes, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, 'Auto-split at midnight rollover', ?)
+                            subject_key, timer_key, task_id, backlog_item_id, source,
+                            study_date, started_at, ended_at, duration_seconds, notes, created_at
+                        ) VALUES (?, ?, ?, ?, 'stopwatch', ?, ?, ?, ?, 'Auto-split at midnight rollover', ?)
                         """,
                         (
                             timer["subject_key"],
                             timer["timer_key"],
+                            seg_task_id,
+                            linked_backlog_id,
                             seg_date,
                             seg_start.isoformat(),
                             seg_end.isoformat(),
@@ -226,7 +234,6 @@ def _pick_random_topic(conn: sqlite3.Connection, date_str: str, exclude: str | N
     if not candidates:
         candidates = topics
 
-    # Also try not repeating the previous day's topic when generating a new day's topic
     if not exclude:
         prev_row = conn.execute(
             "SELECT revision_topic FROM daily_summaries WHERE date < ? ORDER BY date DESC LIMIT 1",
@@ -248,15 +255,14 @@ def _build_tasks_spec(
 
     dsa = subjects.get("dsa")
     if dsa and bool(dsa["enabled"]):
-        dsa_target = int(dsa["daily_target_minutes"])
-        per_q = max(10, round(dsa_target / 5))
+        rev_min = int(settings["dsa_revision_minutes"] or 25)
         specs.extend(
             [
-                ("dsa_q1", "dsa", "New DSA Question 1", "dsa_new", per_q, 1),
-                ("dsa_q2", "dsa", "New DSA Question 2", "dsa_new", per_q, 2),
-                ("dsa_q3", "dsa", "New DSA Question 3", "dsa_new", per_q, 3),
-                ("dsa_q4", "dsa", "New DSA Question 4", "dsa_new", per_q, 4),
-                ("dsa_revision", "dsa", "Revision Question", "dsa_revision", max(10, dsa_target - 4 * per_q), 5),
+                ("dsa_q1", "dsa", "New DSA Question 1", "dsa_new", 25, 1),
+                ("dsa_q2", "dsa", "New DSA Question 2", "dsa_new", 25, 2),
+                ("dsa_q3", "dsa", "New DSA Question 3", "dsa_new", 25, 3),
+                ("dsa_q4", "dsa", "New DSA Question 4", "dsa_new", 25, 4),
+                ("dsa_revision", "dsa", "Revision Question", "dsa_revision", rev_min, 5),
             ]
         )
 
@@ -299,10 +305,7 @@ def ensure_day_initialized(
     conn: sqlite3.Connection,
     target_date_str: str | None = None,
 ) -> str:
-    """Initialize today's checklist, rollover timers & backlog from prior days.
-
-    Returns the effective local today date string (YYYY-MM-DD).
-    """
+    """Initialize today's checklist, rollover timers & backlog from prior days."""
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = target_date_str or local_today_str(tz_name)
@@ -364,10 +367,7 @@ def ensure_day_initialized(
 
 
 def sync_today_tasks_with_settings(conn: sqlite3.Connection) -> None:
-    """Safely update only today's pending tasks & target when settings change.
-
-    Historical dates are never modified.
-    """
+    """Safely update only today's pending tasks & target when settings change."""
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = local_today_str(tz_name)
@@ -389,7 +389,6 @@ def sync_today_tasks_with_settings(conn: sqlite3.Connection) -> None:
     desired_specs = _build_tasks_spec(settings, subjects, today_str)
     desired_keys = {spec[0] for spec in desired_specs}
 
-    # Remove only pending tasks for disabled subjects today (preserve completed ones)
     existing_tasks = conn.execute(
         "SELECT id, task_key, status FROM daily_tasks WHERE date = ?", (today_str,)
     ).fetchall()
@@ -467,6 +466,7 @@ def serialize_timers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "timer_key": row["timer_key"],
                 "subject_key": row["subject_key"],
                 "task_key": row["task_key"],
+                "backlog_item_id": row["backlog_item_id"],
                 "label": row["label"],
                 "status": row["status"],
                 "started_at": row["started_at"],
@@ -532,6 +532,18 @@ def get_study_seconds_by_date_and_subject(
     return by_date, by_date_subj
 
 
+def _resolve_linked_task_id(
+    conn: sqlite3.Connection, timer: sqlite3.Row, study_date: str
+) -> int | None:
+    if not timer["task_key"]:
+        return None
+    row = conn.execute(
+        "SELECT id FROM daily_tasks WHERE date = ? AND task_key = ?",
+        (study_date, timer["task_key"]),
+    ).fetchone()
+    return int(row["id"]) if row else None
+
+
 def _flush_timer_to_session(
     conn: sqlite3.Connection,
     timer: sqlite3.Row,
@@ -539,32 +551,33 @@ def _flush_timer_to_session(
     now_utc: datetime,
     notes: str = "",
 ) -> int:
-    """Flush a running or paused timer's accumulated + running elapsed seconds to study_sessions."""
+    """Flush a running or paused timer's elapsed seconds to study_sessions."""
     total_elapsed = _compute_timer_elapsed(timer, now_utc)
     if total_elapsed <= 0:
         return 0
 
     today_str = local_today_str(tz_name)
     now_iso = now_utc.isoformat()
+    backlog_item_id = timer["backlog_item_id"]
 
     if timer["status"] == "running" and timer["started_at"]:
         started_dt = parse_iso(timer["started_at"])
         acc = int(timer["accumulated_seconds"] or 0)
         if acc > 0:
-            acc_date = timer["active_date"] or started_dt.astimezone(
-                parse_iso(now_iso).tzinfo
-            ).date().isoformat()
-            # Prefer local date of active_date
+            acc_date = timer["active_date"] or today_str
+            task_id = _resolve_linked_task_id(conn, timer, acc_date)
             conn.execute(
                 """
                 INSERT INTO study_sessions (
-                    subject_key, timer_key, study_date, started_at, ended_at,
-                    duration_seconds, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    subject_key, timer_key, task_id, backlog_item_id, source,
+                    study_date, started_at, ended_at, duration_seconds, notes, created_at
+                ) VALUES (?, ?, ?, ?, 'stopwatch', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     timer["subject_key"],
                     timer["timer_key"],
+                    task_id,
+                    backlog_item_id,
                     acc_date,
                     (started_dt - timedelta(seconds=acc)).isoformat(),
                     started_dt.isoformat(),
@@ -576,16 +589,19 @@ def _flush_timer_to_session(
 
         segments = split_interval_by_local_date(started_dt, now_utc, tz_name)
         for seg_date, seg_start, seg_end, seg_sec in segments:
+            task_id = _resolve_linked_task_id(conn, timer, seg_date)
             conn.execute(
                 """
                 INSERT INTO study_sessions (
-                    subject_key, timer_key, study_date, started_at, ended_at,
-                    duration_seconds, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    subject_key, timer_key, task_id, backlog_item_id, source,
+                    study_date, started_at, ended_at, duration_seconds, notes, created_at
+                ) VALUES (?, ?, ?, ?, 'stopwatch', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     timer["subject_key"],
                     timer["timer_key"],
+                    task_id,
+                    backlog_item_id,
                     seg_date,
                     seg_start.isoformat(),
                     seg_end.isoformat(),
@@ -595,22 +611,24 @@ def _flush_timer_to_session(
                 ),
             )
     else:
-        # Paused timer: flush accumulated_seconds to active_date or today_str
         acc = int(timer["accumulated_seconds"] or 0)
         if acc > 0:
             study_date = timer["active_date"] or today_str
+            task_id = _resolve_linked_task_id(conn, timer, study_date)
             ended_dt = parse_iso(timer["updated_at"])
             started_dt = ended_dt - timedelta(seconds=acc)
             conn.execute(
                 """
                 INSERT INTO study_sessions (
-                    subject_key, timer_key, study_date, started_at, ended_at,
-                    duration_seconds, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    subject_key, timer_key, task_id, backlog_item_id, source,
+                    study_date, started_at, ended_at, duration_seconds, notes, created_at
+                ) VALUES (?, ?, ?, ?, 'stopwatch', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     timer["subject_key"],
                     timer["timer_key"],
+                    task_id,
+                    backlog_item_id,
                     study_date,
                     started_dt.isoformat(),
                     ended_dt.isoformat(),
@@ -621,6 +639,268 @@ def _flush_timer_to_session(
             )
 
     return total_elapsed
+
+
+def _ensure_backlog_timer(conn: sqlite3.Connection, timer_key: str) -> sqlite3.Row | None:
+    if not timer_key.startswith("backlog_"):
+        return None
+    try:
+        backlog_id = int(timer_key.split("_", 1)[1])
+    except ValueError:
+        return None
+
+    item = conn.execute(
+        "SELECT * FROM backlog_items WHERE id = ?", (backlog_id,)
+    ).fetchone()
+    if not item:
+        return None
+
+    now_iso = utc_now_iso()
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO timer_state (
+            timer_key, subject_key, task_key, backlog_item_id, label, status,
+            started_at, accumulated_seconds, active_date, updated_at
+        ) VALUES (?, ?, NULL, ?, ?, 'idle', NULL, 0, NULL, ?)
+        """,
+        (timer_key, item["subject_key"], backlog_id, f"Backlog: {item['task_title']}", now_iso),
+    )
+    return conn.execute(
+        "SELECT * FROM timer_state WHERE timer_key = ?", (timer_key,)
+    ).fetchone()
+
+
+def _sum_task_stopwatch_seconds(conn: sqlite3.Connection, task_id: int) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(duration_seconds), 0) AS sec FROM study_sessions WHERE task_id = ? AND source = 'stopwatch'",
+        (task_id,),
+    ).fetchone()
+    return int(row["sec"] or 0)
+
+
+def _sum_backlog_stopwatch_seconds(conn: sqlite3.Connection, backlog_id: int) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(duration_seconds), 0) AS sec FROM study_sessions WHERE backlog_item_id = ? AND source = 'stopwatch'",
+        (backlog_id,),
+    ).fetchone()
+    return int(row["sec"] or 0)
+
+
+def update_daily_task_with_ledger(
+    conn: sqlite3.Connection,
+    task_id: int,
+    status: str | None = None,
+    notes: str | None = None,
+) -> dict[str, Any]:
+    settings = get_settings_row(conn)
+    tz_name = settings["timezone"] or "Asia/Kolkata"
+    today_str = ensure_day_initialized(conn)
+    now_utc = utc_now()
+    now_iso = now_utc.isoformat()
+
+    task = conn.execute("SELECT * FROM daily_tasks WHERE id = ?", (task_id,)).fetchone()
+    if not task:
+        raise ValueError("Task not found")
+
+    new_notes = notes if notes is not None else task["notes"]
+
+    if status is None:
+        conn.execute("UPDATE daily_tasks SET notes = ? WHERE id = ?", (new_notes, task_id))
+    elif status == "completed":
+        if task["status"] == "completed":
+            # Already completed: never double-credit!
+            conn.execute("UPDATE daily_tasks SET notes = ? WHERE id = ?", (new_notes, task_id))
+        else:
+            # Check if a stopwatch for this task is running/paused OR already logged stopwatch time
+            timer = conn.execute(
+                "SELECT * FROM timer_state WHERE task_key = ?", (task["task_key"],)
+            ).fetchone()
+            if timer and timer["status"] in ("running", "paused"):
+                _flush_timer_to_session(conn, timer, tz_name, now_utc)
+                conn.execute(
+                    """
+                    UPDATE timer_state
+                    SET status = 'idle', started_at = NULL, accumulated_seconds = 0,
+                        active_date = NULL, updated_at = ?
+                    WHERE timer_key = ?
+                    """,
+                    (now_iso, timer["timer_key"]),
+                )
+
+            existing_sw_sec = _sum_task_stopwatch_seconds(conn, task_id)
+            if existing_sw_sec > 0:
+                # Complete using actual stopwatch seconds — do NOT add preset duration
+                conn.execute(
+                    """
+                    UPDATE daily_tasks
+                    SET status = 'completed', completion_mode = 'stopwatch',
+                        credited_seconds = ?, completed_at = ?, notes = ?
+                    WHERE id = ?
+                    """,
+                    (existing_sw_sec, now_iso, new_notes, task_id),
+                )
+            else:
+                # Mode A: Quick Completion -> credit preset minutes once
+                credit_sec = max(0, int(task["target_minutes"])) * 60
+                timer_key = timer["timer_key"] if timer else task["task_key"]
+                started_dt = now_utc - timedelta(seconds=credit_sec)
+                if credit_sec > 0:
+                    conn.execute(
+                        """
+                        INSERT INTO study_sessions (
+                            subject_key, timer_key, task_id, backlog_item_id, source,
+                            study_date, started_at, ended_at, duration_seconds, notes, created_at
+                        ) VALUES (?, ?, ?, NULL, 'quick', ?, ?, ?, ?, 'Quick completion', ?)
+                        """,
+                        (
+                            task["subject_key"],
+                            timer_key,
+                            task_id,
+                            task["date"],
+                            started_dt.isoformat(),
+                            now_iso,
+                            credit_sec,
+                            now_iso,
+                        ),
+                    )
+                conn.execute(
+                    """
+                    UPDATE daily_tasks
+                    SET status = 'completed', completion_mode = 'quick',
+                        credited_seconds = ?, completed_at = ?, notes = ?
+                    WHERE id = ?
+                    """,
+                    (credit_sec, now_iso, new_notes, task_id),
+                )
+    elif status == "pending":
+        # Explicit Undo: reverse any study_sessions credited to this task
+        conn.execute("DELETE FROM study_sessions WHERE task_id = ?", (task_id,))
+        conn.execute(
+            """
+            UPDATE daily_tasks
+            SET status = 'pending', completion_mode = NULL,
+                credited_seconds = 0, completed_at = NULL, notes = ?
+            WHERE id = ?
+            """,
+            (new_notes, task_id),
+        )
+
+    updated = conn.execute("SELECT * FROM daily_tasks WHERE id = ?", (task_id,)).fetchone()
+    return dict(updated)
+
+
+def resolve_backlog_item_with_ledger(
+    conn: sqlite3.Connection,
+    item_id: int,
+    action: str,
+    notes: str | None = None,
+) -> dict[str, Any]:
+    settings = get_settings_row(conn)
+    tz_name = settings["timezone"] or "Asia/Kolkata"
+    today_str = ensure_day_initialized(conn)
+    now_utc = utc_now()
+    now_iso = now_utc.isoformat()
+
+    item = conn.execute("SELECT * FROM backlog_items WHERE id = ?", (item_id,)).fetchone()
+    if not item:
+        raise ValueError("Backlog item not found")
+
+    new_notes = notes if notes is not None else item["notes"]
+
+    if action == "complete":
+        if item["status"] == "completed":
+            conn.execute("UPDATE backlog_items SET notes = ? WHERE id = ?", (new_notes, item_id))
+        else:
+            timer = conn.execute(
+                "SELECT * FROM timer_state WHERE backlog_item_id = ?", (item_id,)
+            ).fetchone()
+            if timer and timer["status"] in ("running", "paused"):
+                _flush_timer_to_session(conn, timer, tz_name, now_utc)
+                conn.execute(
+                    """
+                    UPDATE timer_state
+                    SET status = 'idle', started_at = NULL, accumulated_seconds = 0,
+                        active_date = NULL, updated_at = ?
+                    WHERE timer_key = ?
+                    """,
+                    (now_iso, timer["timer_key"]),
+                )
+
+            existing_sw_sec = _sum_backlog_stopwatch_seconds(conn, item_id)
+            if existing_sw_sec > 0:
+                conn.execute(
+                    """
+                    UPDATE backlog_items
+                    SET status = 'completed', completion_mode = 'stopwatch',
+                        credited_seconds = ?, resolved_date = ?, resolved_at = ?, notes = ?
+                    WHERE id = ?
+                    """,
+                    (existing_sw_sec, today_str, now_iso, new_notes, item_id),
+                )
+            else:
+                credit_sec = max(0, int(item["original_target_minutes"])) * 60
+                started_dt = now_utc - timedelta(seconds=credit_sec)
+                if credit_sec > 0:
+                    conn.execute(
+                        """
+                        INSERT INTO study_sessions (
+                            subject_key, timer_key, task_id, backlog_item_id, source,
+                            study_date, started_at, ended_at, duration_seconds, notes, created_at
+                        ) VALUES (?, ?, NULL, ?, 'quick', ?, ?, ?, ?, 'Backlog quick completion', ?)
+                        """,
+                        (
+                            item["subject_key"],
+                            f"backlog_{item_id}",
+                            item_id,
+                            today_str,
+                            started_dt.isoformat(),
+                            now_iso,
+                            credit_sec,
+                            now_iso,
+                        ),
+                    )
+                conn.execute(
+                    """
+                    UPDATE backlog_items
+                    SET status = 'completed', completion_mode = 'quick',
+                        credited_seconds = ?, resolved_date = ?, resolved_at = ?, notes = ?
+                    WHERE id = ?
+                    """,
+                    (credit_sec, today_str, now_iso, new_notes, item_id),
+                )
+    elif action == "skip":
+        conn.execute("DELETE FROM study_sessions WHERE backlog_item_id = ?", (item_id,))
+        conn.execute(
+            """
+            UPDATE backlog_items
+            SET status = 'skipped', completion_mode = NULL, credited_seconds = 0,
+                resolved_date = ?, resolved_at = ?, notes = ?
+            WHERE id = ?
+            """,
+            (today_str, now_iso, new_notes, item_id),
+        )
+    elif action == "reopen":
+        conn.execute("DELETE FROM study_sessions WHERE backlog_item_id = ?", (item_id,))
+        conn.execute(
+            """
+            UPDATE backlog_items
+            SET status = 'pending', completion_mode = NULL, credited_seconds = 0,
+                resolved_date = NULL, resolved_at = NULL, notes = ?
+            WHERE id = ?
+            """,
+            (new_notes, item_id),
+        )
+
+    updated = conn.execute(
+        """
+        SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
+        FROM backlog_items b
+        LEFT JOIN subjects s ON s.key = b.subject_key
+        WHERE b.id = ?
+        """,
+        (item_id,),
+    ).fetchone()
+    return dict(updated)
 
 
 def handle_timer_action(
@@ -641,9 +921,31 @@ def handle_timer_action(
         "SELECT * FROM timer_state WHERE timer_key = ?", (timer_key,)
     ).fetchone()
     if not target:
+        target = _ensure_backlog_timer(conn, timer_key)
+    if not target:
         raise ValueError(f"Unknown timer_key: {timer_key}")
 
     if action in ("start", "resume"):
+        # Double-counting prevention: never start stopwatch for an already completed task
+        if target["task_key"]:
+            linked_task = conn.execute(
+                "SELECT id, status, title FROM daily_tasks WHERE date = ? AND task_key = ?",
+                (today_str, target["task_key"]),
+            ).fetchone()
+            if linked_task and linked_task["status"] == "completed":
+                raise ValueError(
+                    f"'{linked_task['title']}' is already completed. Undo completion first to use its stopwatch."
+                )
+        if target["backlog_item_id"]:
+            linked_bl = conn.execute(
+                "SELECT id, status, task_title FROM backlog_items WHERE id = ?",
+                (target["backlog_item_id"],),
+            ).fetchone()
+            if linked_bl and linked_bl["status"] != "pending":
+                raise ValueError(
+                    f"'{linked_bl['task_title']}' is already resolved. Restore it to pending first."
+                )
+
         other_running = conn.execute(
             "SELECT * FROM timer_state WHERE status = 'running' AND timer_key != ?",
             (timer_key,),
@@ -659,7 +961,6 @@ def handle_timer_action(
                         "current_elapsed_seconds": _compute_timer_elapsed(other_running, now_utc),
                     },
                 }
-            # Pause the other running timer, preserving its accumulated seconds
             other_elapsed = _compute_timer_elapsed(other_running, now_utc)
             conn.execute(
                 """
@@ -708,14 +1009,37 @@ def handle_timer_action(
             (now_iso, timer_key),
         )
         if complete_task and target["task_key"]:
-            conn.execute(
-                """
-                UPDATE daily_tasks
-                SET status = 'completed', completed_at = COALESCE(completed_at, ?)
-                WHERE date = ? AND task_key = ?
-                """,
-                (now_iso, today_str, target["task_key"]),
-            )
+            linked_task = conn.execute(
+                "SELECT id, status FROM daily_tasks WHERE date = ? AND task_key = ?",
+                (today_str, target["task_key"]),
+            ).fetchone()
+            if linked_task and linked_task["status"] != "completed":
+                sw_sec = _sum_task_stopwatch_seconds(conn, linked_task["id"])
+                conn.execute(
+                    """
+                    UPDATE daily_tasks
+                    SET status = 'completed', completion_mode = 'stopwatch',
+                        credited_seconds = ?, completed_at = ?
+                    WHERE id = ?
+                    """,
+                    (sw_sec, now_iso, linked_task["id"]),
+                )
+        elif complete_task and target["backlog_item_id"]:
+            bl = conn.execute(
+                "SELECT id, status FROM backlog_items WHERE id = ?",
+                (target["backlog_item_id"],),
+            ).fetchone()
+            if bl and bl["status"] == "pending":
+                sw_sec = _sum_backlog_stopwatch_seconds(conn, bl["id"])
+                conn.execute(
+                    """
+                    UPDATE backlog_items
+                    SET status = 'completed', completion_mode = 'stopwatch',
+                        credited_seconds = ?, resolved_date = ?, resolved_at = ?
+                    WHERE id = ?
+                    """,
+                    (sw_sec, today_str, now_iso, bl["id"]),
+                )
 
     elif action == "reset":
         if not discard_current:
@@ -745,8 +1069,6 @@ def compute_study_streak(
     today_d = date.fromisoformat(today_str)
     streak = 0
 
-    # Check today first; if today meets threshold, start counting from today,
-    # otherwise count consecutive days ending yesterday so streak stays visible during the day.
     if by_date_seconds.get(today_str, 0) >= min_sec:
         cursor_d = today_d
     else:
@@ -770,6 +1092,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)
     target_date = date_str or today_str
+    start_str = settings["start_date"] or DEFAULT_START_DATE
 
     summary = conn.execute(
         "SELECT * FROM daily_summaries WHERE date = ?", (target_date,)
@@ -799,6 +1122,9 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         conn, include_active_timers=True, tz_name=tz_name
     )
     studied_seconds = by_date.get(target_date, 0)
+    lifetime_total_seconds = sum(
+        sec for d, sec in by_date.items() if d >= start_str
+    )
     subject_seconds = by_date_subj.get(target_date, {})
 
     daily_target_minutes = (
@@ -825,7 +1151,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         dict(r)
         for r in conn.execute(
             """
-            SELECT b.*, s.short_name AS subject_name
+            SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
             FROM backlog_items b
             LEFT JOIN subjects s ON s.key = b.subject_key
             WHERE b.origin_date = ?
@@ -837,23 +1163,29 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
 
     # Semester countdown
     days_until_sem4: int | None = None
+    total_holiday_days = 0
+    elapsed_holiday_days = 0
+    countdown_progress_percent = 0.0
     if settings["semester_start_date"]:
         sem_d = date.fromisoformat(settings["semester_start_date"])
         cur_d = date.fromisoformat(today_str)
+        start_d_obj = date.fromisoformat(start_str)
         days_until_sem4 = (sem_d - cur_d).days
+        total_holiday_days = max(1, (sem_d - start_d_obj).days)
+        elapsed_holiday_days = max(0, min(total_holiday_days, (cur_d - start_d_obj).days))
+        countdown_progress_percent = min(
+            100.0, round((elapsed_holiday_days / total_holiday_days) * 100, 1)
+        )
 
-    # SQL 10-day progress counter
     sql_completed_days = conn.execute(
         "SELECT COUNT(DISTINCT date) FROM daily_tasks WHERE task_key = 'sql_s1' AND status = 'completed'"
     ).fetchone()[0]
-    start_d = date.fromisoformat(settings["start_date"] or DEFAULT_START_DATE)
+    start_d = date.fromisoformat(start_str)
     holiday_day_num = max(1, (date.fromisoformat(target_date) - start_d).days + 1)
 
     streak = compute_study_streak(
         conn, today_str, int(settings["streak_min_minutes"]), by_date
     )
-
-    # Pick deterministic daily motivational message based on date ordinal
     msg_idx = date.fromisoformat(target_date).toordinal() % len(MOTIVATIONAL_MESSAGES)
 
     return {
@@ -866,6 +1198,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         "studied_seconds": studied_seconds,
         "remaining_seconds": remaining_seconds,
         "progress_percent": progress_pct,
+        "lifetime_total_seconds": lifetime_total_seconds,
         "subject_seconds": subject_seconds,
         "completed_tasks_count": completed_count,
         "pending_tasks_count": pending_count,
@@ -873,6 +1206,9 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         "backlog_created_from_day": backlog_created_from_day,
         "days_until_sem4": days_until_sem4,
         "semester_start_date": settings["semester_start_date"],
+        "total_holiday_days": total_holiday_days,
+        "elapsed_holiday_days": elapsed_holiday_days,
+        "countdown_progress_percent": countdown_progress_percent,
         "streak_days": streak,
         "streak_min_minutes": int(settings["streak_min_minutes"]),
         "sql_progress": {
@@ -934,7 +1270,17 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         """
     ).fetchone()[0]
 
-    # Weekly analytics (last 7 days including today: today - 6 days .. today)
+    total_tasks_all = conn.execute("SELECT COUNT(*) FROM daily_tasks").fetchone()[0]
+    completed_tasks_all = conn.execute(
+        "SELECT COUNT(*) FROM daily_tasks WHERE status = 'completed'"
+    ).fetchone()[0]
+    overall_completion_pct = (
+        round((completed_tasks_all / total_tasks_all) * 100, 1)
+        if total_tasks_all > 0
+        else 0.0
+    )
+
+    # Weekly analytics (rolling 7 days ending today)
     week_start_d = today_d - timedelta(days=6)
     week_days: list[dict[str, Any]] = []
     week_total_sec = 0
@@ -965,11 +1311,38 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         }
         week_days.append(day_entry)
         if most_productive_day is None or sec > most_productive_day["total_seconds"]:
-            most_productive_day = {"date": d_str, "total_seconds": sec, "hours": round(sec / 3600, 2)}
+            most_productive_day = {
+                "date": d_str,
+                "total_seconds": sec,
+                "hours": round(sec / 3600, 2),
+            }
 
-    # Active days count in week for daily average
-    active_week_days = max(1, sum(1 for i in range(7) if (week_start_d + timedelta(days=i)).isoformat() >= start_str))
+    active_week_days = max(
+        1, sum(1 for i in range(7) if (week_start_d + timedelta(days=i)).isoformat() >= start_str)
+    )
     week_daily_avg_sec = round(week_total_sec / active_week_days)
+
+    # Monthly analytics (current calendar month in Asia/Kolkata)
+    month_start_d = today_d.replace(day=1)
+    month_start_str = month_start_d.isoformat()
+    month_total_sec = 0
+    month_by_subject: dict[str, int] = {
+        "dsa": 0,
+        "deep_learning": 0,
+        "advanced_ml": 0,
+        "sql": 0,
+        "english": 0,
+    }
+    for d_str, sec in by_date.items():
+        if month_start_str <= d_str <= today_str:
+            month_total_sec += sec
+            for skey, ssec in by_date_subj.get(d_str, {}).items():
+                month_by_subject[skey] = month_by_subject.get(skey, 0) + ssec
+
+    active_lifetime_days = max(
+        1, (today_d - date.fromisoformat(start_str)).days + 1
+    )
+    lifetime_daily_avg_sec = round(lifetime_total_sec / active_lifetime_days)
 
     week_dsa_completed = conn.execute(
         """
@@ -985,7 +1358,6 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "SELECT COUNT(*) FROM backlog_items WHERE status = 'pending'"
     ).fetchone()[0]
 
-    # Calendar data across all recorded dates & targets
     summaries = {
         r["date"]: int(r["daily_target_minutes"])
         for r in conn.execute("SELECT date, daily_target_minutes FROM daily_summaries").fetchall()
@@ -1024,6 +1396,12 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         )
 
     today_payload = get_day_payload(conn, today_str)
+    today_total_tasks = today_payload["completed_tasks_count"] + today_payload["pending_tasks_count"]
+    today_task_pct = (
+        round((today_payload["completed_tasks_count"] / today_total_tasks) * 100, 1)
+        if today_total_tasks > 0
+        else 0.0
+    )
 
     return {
         "today": {
@@ -1034,13 +1412,17 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
             "completed_tasks_count": today_payload["completed_tasks_count"],
             "pending_tasks_count": today_payload["pending_tasks_count"],
             "backlog_pending_count": today_payload["backlog_pending_count"],
+            "task_completion_percent": today_task_pct,
         },
         "lifetime": {
             "start_date": start_str,
             "total_seconds": lifetime_total_sec,
+            "daily_average_seconds": lifetime_daily_avg_sec,
             "by_subject_seconds": lifetime_by_subject,
             "completed_dsa_questions": int(total_dsa_completed),
             "completed_revision_questions": int(total_revision_completed),
+            "task_completion_percent": overall_completion_pct,
+            "streak_days": today_payload["streak_days"],
         },
         "weekly": {
             "start_date": week_start_d.isoformat(),
@@ -1052,6 +1434,13 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
             "completed_dsa_questions": int(week_dsa_completed),
             "backlog_remaining": int(backlog_remaining),
             "days": week_days,
+        },
+        "monthly": {
+            "month_label": today_d.strftime("%B %Y"),
+            "start_date": month_start_str,
+            "end_date": today_str,
+            "total_seconds": month_total_sec,
+            "by_subject_seconds": month_by_subject,
         },
         "calendar": calendar_days,
     }
@@ -1065,9 +1454,7 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         conn, include_active_timers=True, tz_name=tz_name
     )
 
-    rows = conn.execute(
-        "SELECT * FROM daily_summaries ORDER BY date DESC"
-    ).fetchall()
+    rows = conn.execute("SELECT * FROM daily_summaries ORDER BY date DESC").fetchall()
 
     task_stats = {
         r["date"]: {
@@ -1116,14 +1503,13 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str]:
-    """Return (content, media_type, filename)."""
     history = get_history_list(conn)
     detailed_days = [get_day_payload(conn, h["date"]) for h in history]
     backlog = [
         dict(r)
         for r in conn.execute(
             """
-            SELECT b.*, s.short_name AS subject_name
+            SELECT b.*, COALESCE(s.short_name, b.subject_key) AS subject_name
             FROM backlog_items b
             LEFT JOIN subjects s ON s.key = b.subject_key
             ORDER BY b.origin_date DESC, b.id ASC

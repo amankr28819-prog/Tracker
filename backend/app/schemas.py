@@ -24,6 +24,7 @@ class SettingsOut(BaseModel):
     start_date: str
     daily_target_minutes: int
     auto_sync_daily_target: bool
+    dsa_revision_minutes: int
     streak_min_minutes: int
     timezone: str
     theme: Literal["dark", "light"]
@@ -40,6 +41,7 @@ class SettingsUpdate(BaseModel):
     clear_semester_start_date: bool = False
     daily_target_minutes: Optional[int] = Field(default=None, ge=15, le=1440)
     auto_sync_daily_target: Optional[bool] = None
+    dsa_revision_minutes: Optional[int] = Field(default=None, ge=5, le=240)
     streak_min_minutes: Optional[int] = Field(default=None, ge=1, le=720)
     timezone: Optional[str] = None
     theme: Optional[Literal["dark", "light"]] = None
@@ -81,6 +83,8 @@ class DailyTaskOut(BaseModel):
     task_type: str
     target_minutes: int
     status: Literal["pending", "completed"]
+    completion_mode: Optional[Literal["quick", "stopwatch"]] = None
+    credited_seconds: int = 0
     completed_at: Optional[str] = None
     notes: str
     sort_order: int
@@ -96,6 +100,7 @@ class TimerStateOut(BaseModel):
     timer_key: str
     subject_key: str
     task_key: Optional[str] = None
+    backlog_item_id: Optional[int] = None
     label: str
     status: Literal["idle", "running", "paused"]
     started_at: Optional[str] = None
@@ -120,6 +125,8 @@ class BacklogItemOut(BaseModel):
     task_title: str
     original_target_minutes: int
     status: Literal["pending", "completed", "skipped"]
+    completion_mode: Optional[Literal["quick", "stopwatch"]] = None
+    credited_seconds: int = 0
     resolved_date: Optional[str] = None
     resolved_at: Optional[str] = None
     notes: str

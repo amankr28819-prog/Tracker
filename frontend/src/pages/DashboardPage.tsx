@@ -5,10 +5,12 @@ import {
   CalendarClock,
   CheckCircle2,
   Circle,
+  Clock,
   Flame,
   Maximize2,
   Pause,
   Play,
+  RotateCcw,
   Save,
 } from "lucide-react";
 import { api } from "../api";
@@ -50,10 +52,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     settings,
     nowMs,
     liveStudiedSeconds,
+    liveLifetimeSeconds,
     liveRemainingSeconds,
     liveProgressPercent,
     liveSubjectSeconds,
-    updateTask,
+    requestTaskToggle,
     timerAction,
     enterFocusMode,
     refreshDay,
@@ -90,10 +93,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     }
   };
 
-  // SVG circular ring calculation
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (liveProgressPercent / 100) * circumference;
+
+  const semDays = dayData.days_until_sem4;
+  const semStarted = semDays !== null && semDays <= 0;
 
   return (
     <div className="space-y-6">
@@ -116,6 +121,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Lifetime Study Time Since Dec 3 */}
+          <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+            <Clock className="h-4 w-4 text-indigo-500" />
+            <div>
+              <div className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {(liveLifetimeSeconds / 3600).toFixed(1)}h total
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                Since {formatDisplayDate(settings.start_date)}
+              </div>
+            </div>
+          </div>
+
           {/* Study Streak */}
           <div
             className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
@@ -133,41 +151,64 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               <div className="text-[10px] text-[var(--text-muted)]">Study Streak</div>
             </div>
           </div>
-
-          {/* Semester 4 Countdown */}
-          {dayData.days_until_sem4 !== null ? (
-            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
-              <CalendarClock className="h-4 w-4 text-indigo-500" />
-              <div>
-                <div className="font-mono-tabular text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)]">
-                  {dayData.days_until_sem4 >= 0
-                    ? `${dayData.days_until_sem4} DAYS UNTIL SEMESTER 4`
-                    : "SEMESTER 4 STARTED"}
-                </div>
-                <div className="text-[10px] text-[var(--text-muted)]">
-                  Starts {formatDisplayDate(dayData.semester_start_date!)}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onNavigate("settings")}
-              className="flex items-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-indigo-500 hover:bg-[var(--bg-subtle)]"
-            >
-              <CalendarClock className="h-4 w-4 text-[var(--text-muted)]" />
-              <div>
-                <div className="text-xs font-medium text-[var(--text-primary)]">
-                  Set Sem 4 Start Date
-                </div>
-                <div className="text-[10px] text-[var(--text-muted)]">
-                  Configure countdown in Settings
-                </div>
-              </div>
-            </button>
-          )}
         </div>
       </div>
+
+      {/* Prominent Semester 4 Countdown Banner */}
+      {semDays !== null ? (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3.5">
+              <div className="mt-0.5 rounded-lg bg-indigo-500/10 p-2.5 text-indigo-500">
+                <CalendarClock className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="font-mono-tabular text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
+                  {semStarted
+                    ? "SEMESTER 4 HAS BEGUN"
+                    : `${semDays} ${semDays === 1 ? "DAY" : "DAYS"} UNTIL SEMESTER 4`}
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  {semStarted
+                    ? "Welcome to your 4th semester. Stay consistent with your daily tracker."
+                    : `Your next semester is approaching. Starts ${formatDisplayDate(
+                        dayData.semester_start_date!
+                      )}.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="w-full sm:w-56">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>Break Elapsed</span>
+                <span className="font-mono-tabular">
+                  {dayData.elapsed_holiday_days} / {dayData.total_holiday_days} days (
+                  {dayData.countdown_progress_percent}%)
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                <div
+                  className="h-full rounded-full bg-indigo-500 transition-all duration-500"
+                  style={{ width: `${dayData.countdown_progress_percent}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 py-3.5">
+          <div className="text-xs text-[var(--text-secondary)]">
+            Semester 4 start date is not set.
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate("settings")}
+            className="text-xs font-medium text-indigo-500 hover:underline"
+          >
+            Configure in Settings
+          </button>
+        </div>
+      )}
 
       {/* Today's Progress Overview Card */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -310,7 +351,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             Today&apos;s Subjects
           </h2>
           <span className="text-xs text-[var(--text-muted)]">
-            Click a subject to open its checklist &amp; log
+            Quick-complete tasks or track live with a stopwatch
           </span>
         </div>
 
@@ -322,7 +363,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             const subjTasks = dayData.tasks.filter((t) => t.subject_key === subj.key);
             const doneTasks = subjTasks.filter((t) => t.status === "completed").length;
 
-            // Find matching running/paused timer for this subject, or default timer
             const subjectTimer =
               dayData.timers.find(
                 (t) => t.subject_key === subj.key && t.status === "running"
@@ -333,6 +373,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               dayData.timers.find(
                 (t) => t.timer_key === SUBJECT_DEFAULT_TIMER[subj.key]
               );
+
+            const linkedTaskCompleted = subjectTimer?.task_key
+              ? dayData.tasks.find((t) => t.task_key === subjectTimer.task_key)?.status ===
+                "completed"
+              : false;
 
             const isRunning = subjectTimer?.status === "running";
             const isPaused = subjectTimer?.status === "paused";
@@ -387,37 +432,43 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                       {formatHMS(timerElapsed)}
                     </span>
 
-                    <div className="flex items-center gap-1.5">
-                      {isRunning ? (
+                    {linkedTaskCompleted && !isRunning && !isPaused ? (
+                      <span className="text-[11px] font-medium text-emerald-500">
+                        Session completed
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        {isRunning ? (
+                          <button
+                            type="button"
+                            onClick={() => timerAction(subjectTimer.timer_key, "pause")}
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                          >
+                            <Pause className="h-3 w-3" />
+                            Pause
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              timerAction(subjectTimer.timer_key, isPaused ? "resume" : "start")
+                            }
+                            className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                          >
+                            <Play className="h-3 w-3" />
+                            {isPaused ? "Resume" : "Start"}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => timerAction(subjectTimer.timer_key, "pause")}
-                          className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                          onClick={() => enterFocusMode(subjectTimer.timer_key)}
+                          className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                          title="Focus Mode"
                         >
-                          <Pause className="h-3 w-3" />
-                          Pause
+                          <Maximize2 className="h-3.5 w-3.5" />
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            timerAction(subjectTimer.timer_key, isPaused ? "resume" : "start")
-                          }
-                          className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                        >
-                          <Play className="h-3 w-3" />
-                          {isPaused ? "Resume" : "Start"}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => enterFocusMode(subjectTimer.timer_key)}
-                        className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                        title="Focus Mode"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -447,13 +498,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               return (
                 <div
                   key={task.id}
-                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
                 >
                   <button
                     type="button"
-                    onClick={() =>
-                      updateTask(task.id, { status: done ? "pending" : "completed" })
-                    }
+                    onClick={() => requestTaskToggle(task)}
                     className="flex items-center gap-3 text-left"
                   >
                     {done ? (
@@ -469,16 +518,40 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                       }`}
                     >
                       {task.title}
+                      {task.task_type.startsWith("dsa") && (
+                        <span className="ml-1.5 text-xs text-[var(--text-muted)]">
+                          — {task.target_minutes}m
+                        </span>
+                      )}
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(SUBJECT_TO_PAGE[task.subject_key])}
-                    className="shrink-0 rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    {subjName}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {done && task.completion_mode && (
+                      <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        {task.completion_mode === "stopwatch" ? "Stopwatch" : "Quick"} ·{" "}
+                        {formatDurationShort(task.credited_seconds)}
+                      </span>
+                    )}
+                    {done && (
+                      <button
+                        type="button"
+                        onClick={() => requestTaskToggle(task)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        title="Undo completion"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Undo
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(SUBJECT_TO_PAGE[task.subject_key])}
+                      className="shrink-0 rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      {subjName}
+                    </button>
+                  </div>
                 </div>
               );
             })}

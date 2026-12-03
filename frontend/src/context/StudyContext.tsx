@@ -9,7 +9,13 @@ import type {
   TimerConflictResponse,
   TimerState,
 } from "../types";
-import { formatHMS, getLiveTimerSeconds, getLocalDateStr, getLocalTimeHHMM } from "../utils/time";
+import {
+  formatDurationShort,
+  formatHMS,
+  getLiveTimerSeconds,
+  getLocalDateStr,
+  getLocalTimeHHMM,
+} from "../utils/time";
 import { ConfirmModal } from "../components/ConfirmModal";
 
 interface PendingSwitch {
@@ -32,6 +38,7 @@ interface StudyContextValue {
   error: string | null;
   nowMs: number;
   liveStudiedSeconds: number;
+  liveLifetimeSeconds: number;
   liveRemainingSeconds: number;
   liveProgressPercent: number;
   liveSubjectSeconds: Record<string, number>;
@@ -45,6 +52,7 @@ interface StudyContextValue {
   refreshDay: () => Promise<void>;
   toggleTheme: () => Promise<void>;
   updateTask: (taskId: number, payload: { status?: "pending" | "completed"; notes?: string }) => Promise<void>;
+  requestTaskToggle: (task: DailyTask) => Promise<void>;
   updateDsaQuestion: (
     taskId: number,
     payload: Partial<Omit<DsaDetails, "id" | "task_id" | "date" | "is_revision">>
@@ -69,6 +77,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [focusTimerKey, setFocusTimerKey] = useState<string | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
   const [pendingReset, setPendingReset] = useState<PendingReset | null>(null);
+  const [pendingUndoTask, setPendingUndoTask] = useState<DailyTask | null>(null);
   const [reminderBanner, setReminderBanner] = useState<string | null>(null);
   const lastNotifiedDateRef = useRef<string | null>(null);
 
@@ -108,7 +117,6 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [applyThemeClass]);
 
   useEffect(() => {
-    // Apply cached theme immediately before fetch completes
     try {
       const cached = localStorage.getItem("tracker_theme");
       if (cached === "light" || cached === "dark") {
@@ -120,7 +128,6 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     refreshAll();
   }, [refreshAll, applyThemeClass]);
 
-  // Real-time 1s clock ticker for computing live HH:MM:SS from started_at timestamps
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowMs(Date.now());
@@ -128,7 +135,6 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.clearInterval(id);
   }, []);
 
-  // Midnight rollover & daily reminder watcher
   useEffect(() => {
     const checkRolloverAndReminder = async () => {
       if (!dayData || !settings) return;
@@ -183,21 +189,21 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateTask = useCallback(
     async (taskId: number, payload: { status?: "pending" | "completed"; notes?: string }) => {
-      const updatedTask: DailyTask = await api.updateTask(taskId, payload);
-      setDayData((prev) => {
-        if (!prev) return prev;
-        const tasks = prev.tasks.map((t) =>
-          t.id === taskId ? { ...t, ...updatedTask, dsa_details: t.dsa_details } : t
-        );
-        return {
-          ...prev,
-          tasks,
-          completed_tasks_count: tasks.filter((t) => t.status === "completed").length,
-          pending_tasks_count: tasks.filter((t) => t.status === "pending").length,
-        };
-      });
+      await api.updateTask(taskId, payload);
+      await refreshDay();
     },
-    []
+    [refreshDay]
+  );
+
+  const requestTaskToggle = useCallback(
+    async (task: DailyTask) => {
+      if (task.status === "completed") {
+        setPendingUndoTask(task);
+        return;
+      }
+      await updateTask(task.id, { status: "completed" });
+    },
+    [updateTask]
   );
 
   const updateDsaQuestion = useCallback(
@@ -291,43 +297,51 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [dayData]
   );
 
-  // Live studied seconds: backend's studied_seconds at fetch time + delta for any running timer since last fetch
-  const { liveStudiedSeconds, liveSubjectSeconds, liveRemainingSeconds, liveProgressPercent } =
-    useMemo(() => {
-      if (!dayData) {
-        return {
-          liveStudiedSeconds: 0,
-          liveSubjectSeconds: {},
-          liveRemainingSeconds: 0,
-          liveProgressPercent: 0,
-        };
-      }
-      const nextSubj = { ...dayData.subject_seconds };
-      let extraTotal = 0;
+  const {
+    liveStudiedSeconds,
+    liveLifetimeSeconds,
+    liveSubjectSeconds,
+    liveRemainingSeconds,
+    liveProgressPercent,
+  } = useMemo(() => {
+    if (!dayData) {
+      return {
+        liveStudiedSeconds: 0,
+        liveLifetimeSeconds: 0,
+        liveSubjectSeconds: {},
+        liveRemainingSeconds: 0,
+        liveProgressPercent: 0,
+      };
+    }
+    const nextSubj = { ...dayData.subject_seconds };
+    let extraTotal = 0;
 
-      for (const timer of dayData.timers) {
-        if (timer.status === "running" && timer.started_at) {
-          const liveVal = getLiveTimerSeconds(timer, nowMs);
-          const diff = Math.max(0, liveVal - timer.current_elapsed_seconds);
-          if (diff > 0) {
-            extraTotal += diff;
-            nextSubj[timer.subject_key] = (nextSubj[timer.subject_key] || 0) + diff;
-          }
+    for (const timer of dayData.timers) {
+      if (timer.status === "running" && timer.started_at) {
+        const liveVal = getLiveTimerSeconds(timer, nowMs);
+        const diff = Math.max(0, liveVal - timer.current_elapsed_seconds);
+        if (diff > 0) {
+          extraTotal += diff;
+          nextSubj[timer.subject_key] = (nextSubj[timer.subject_key] || 0) + diff;
         }
       }
+    }
 
-      const total = dayData.studied_seconds + extraTotal;
-      const targetSec = dayData.daily_target_minutes * 60;
-      const remaining = Math.max(0, targetSec - total);
-      const pct = targetSec > 0 ? Math.min(100, Number(((total / targetSec) * 100).toFixed(1))) : 0;
+    const total = dayData.studied_seconds + extraTotal;
+    const lifetime = dayData.lifetime_total_seconds + extraTotal;
+    const targetSec = dayData.daily_target_minutes * 60;
+    const remaining = Math.max(0, targetSec - total);
+    const pct =
+      targetSec > 0 ? Math.min(100, Number(((total / targetSec) * 100).toFixed(1))) : 0;
 
-      return {
-        liveStudiedSeconds: total,
-        liveSubjectSeconds: nextSubj,
-        liveRemainingSeconds: remaining,
-        liveProgressPercent: pct,
-      };
-    }, [dayData, nowMs]);
+    return {
+      liveStudiedSeconds: total,
+      liveLifetimeSeconds: lifetime,
+      liveSubjectSeconds: nextSubj,
+      liveRemainingSeconds: remaining,
+      liveProgressPercent: pct,
+    };
+  }, [dayData, nowMs]);
 
   return (
     <StudyContext.Provider
@@ -338,6 +352,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         error,
         nowMs,
         liveStudiedSeconds,
+        liveLifetimeSeconds,
         liveRemainingSeconds,
         liveProgressPercent,
         liveSubjectSeconds,
@@ -351,6 +366,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         refreshDay,
         toggleTheme,
         updateTask,
+        requestTaskToggle,
         updateDsaQuestion,
         regenerateRevisionTopic,
         timerAction,
@@ -361,11 +377,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       <ConfirmModal
         open={Boolean(pendingSwitch)}
-        title="Switch Active Study Timer?"
+        title="Switch Active Stopwatch?"
         variant="warning"
         description={
           pendingSwitch
-            ? `"${pendingSwitch.activeLabel}" is currently running (${formatHMS(pendingSwitch.activeElapsed)}). Pause it and switch to this timer?`
+            ? `"${pendingSwitch.activeLabel}" is currently running (${formatHMS(pendingSwitch.activeElapsed)}). Pause it and switch to this stopwatch?`
             : ""
         }
         confirmLabel="Pause & Switch"
@@ -381,11 +397,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       <ConfirmModal
         open={Boolean(pendingReset)}
-        title="Reset Study Timer?"
+        title="Reset Stopwatch?"
         variant="danger"
         description={
           pendingReset
-            ? `Reset "${pendingReset.label}" (${formatHMS(pendingReset.elapsed)}) back to 00:00:00? You can either save the elapsed time to today's log or discard it.`
+            ? `Reset "${pendingReset.label}" (${formatHMS(pendingReset.elapsed)}) back to 00:00:00? You can save the elapsed time to today's log or discard it.`
             : ""
         }
         confirmLabel="Discard & Reset"
@@ -404,6 +420,30 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           await executeTimerAction(key, "reset", { discard_current: false });
         }}
         onCancel={() => setPendingReset(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingUndoTask)}
+        title="Undo Task Completion?"
+        variant="warning"
+        description={
+          pendingUndoTask
+            ? `Undo "${pendingUndoTask.title}" (completed via ${
+                pendingUndoTask.completion_mode === "stopwatch" ? "Stopwatch" : "Quick Completion"
+              })? This will reverse ${formatDurationShort(
+                pendingUndoTask.credited_seconds
+              )} from today's and lifetime study time.`
+            : ""
+        }
+        confirmLabel="Undo & Reverse Time"
+        cancelLabel="Keep Completed"
+        onConfirm={async () => {
+          if (!pendingUndoTask) return;
+          const taskId = pendingUndoTask.id;
+          setPendingUndoTask(null);
+          await updateTask(taskId, { status: "pending" });
+        }}
+        onCancel={() => setPendingUndoTask(null)}
       />
     </StudyContext.Provider>
   );

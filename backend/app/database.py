@@ -10,6 +10,7 @@ from .time_utils import DEFAULT_START_DATE, DEFAULT_TIMEZONE, utc_now_iso
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "tracker.db"
+DEFAULT_SEMESTER_START_DATE = "2027-01-08"
 
 
 def get_db_path() -> Path:
@@ -72,13 +73,24 @@ DEFAULT_TOPICS = [
 ]
 
 DEFAULT_TIMERS = [
-    ("dsa", "dsa", None, "DSA Study Timer"),
-    ("dl_s1", "deep_learning", "dl_s1", "Deep Learning — Session 1"),
-    ("dl_s2", "deep_learning", "dl_s2", "Deep Learning — Session 2"),
-    ("advanced_ml", "advanced_ml", "aml_s1", "Advanced ML — Session"),
-    ("sql", "sql", "sql_s1", "SQL — Session"),
-    ("english", "english", "eng_s1", "English Speaking Practice"),
+    ("dsa", "dsa", None, None, "DSA Study Timer"),
+    ("dsa_q1", "dsa", "dsa_q1", None, "New DSA Question 1"),
+    ("dsa_q2", "dsa", "dsa_q2", None, "New DSA Question 2"),
+    ("dsa_q3", "dsa", "dsa_q3", None, "New DSA Question 3"),
+    ("dsa_q4", "dsa", "dsa_q4", None, "New DSA Question 4"),
+    ("dsa_revision", "dsa", "dsa_revision", None, "DSA Revision Question"),
+    ("dl_s1", "deep_learning", "dl_s1", None, "Deep Learning — Session 1"),
+    ("dl_s2", "deep_learning", "dl_s2", None, "Deep Learning — Session 2"),
+    ("advanced_ml", "advanced_ml", "aml_s1", None, "Advanced ML — Session"),
+    ("sql", "sql", "sql_s1", None, "SQL — Session"),
+    ("english", "english", "eng_s1", None, "English Speaking Practice"),
 ]
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def init_db() -> None:
@@ -88,10 +100,11 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 user_name TEXT NOT NULL DEFAULT 'Aman',
-                semester_start_date TEXT,
+                semester_start_date TEXT DEFAULT '2027-01-08',
                 start_date TEXT NOT NULL DEFAULT '2026-12-03',
                 daily_target_minutes INTEGER NOT NULL DEFAULT 360,
                 auto_sync_daily_target INTEGER NOT NULL DEFAULT 1,
+                dsa_revision_minutes INTEGER NOT NULL DEFAULT 25,
                 streak_min_minutes INTEGER NOT NULL DEFAULT 60,
                 timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
                 theme TEXT NOT NULL DEFAULT 'dark',
@@ -133,6 +146,8 @@ def init_db() -> None:
                 task_type TEXT NOT NULL,
                 target_minutes INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
+                completion_mode TEXT,
+                credited_seconds INTEGER NOT NULL DEFAULT 0,
                 completed_at TEXT,
                 notes TEXT NOT NULL DEFAULT '',
                 sort_order INTEGER NOT NULL DEFAULT 0,
@@ -160,6 +175,8 @@ def init_db() -> None:
                 task_title TEXT NOT NULL,
                 original_target_minutes INTEGER NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
+                completion_mode TEXT,
+                credited_seconds INTEGER NOT NULL DEFAULT 0,
                 resolved_date TEXT,
                 resolved_at TEXT,
                 notes TEXT NOT NULL DEFAULT '',
@@ -170,6 +187,7 @@ def init_db() -> None:
                 timer_key TEXT PRIMARY KEY,
                 subject_key TEXT NOT NULL,
                 task_key TEXT,
+                backlog_item_id INTEGER REFERENCES backlog_items(id) ON DELETE CASCADE,
                 label TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'idle',
                 started_at TEXT,
@@ -182,6 +200,9 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 subject_key TEXT NOT NULL,
                 timer_key TEXT NOT NULL,
+                task_id INTEGER REFERENCES daily_tasks(id) ON DELETE CASCADE,
+                backlog_item_id INTEGER REFERENCES backlog_items(id) ON DELETE CASCADE,
+                source TEXT NOT NULL DEFAULT 'stopwatch',
                 study_date TEXT NOT NULL,
                 started_at TEXT NOT NULL,
                 ended_at TEXT NOT NULL,
@@ -198,9 +219,45 @@ def init_db() -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+            """
+        )
 
+        # Safe migrations for pre-existing local databases
+        _ensure_column(conn, "settings", "dsa_revision_minutes", "INTEGER NOT NULL DEFAULT 25")
+        _ensure_column(conn, "daily_tasks", "completion_mode", "TEXT")
+        _ensure_column(conn, "daily_tasks", "credited_seconds", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "backlog_items", "completion_mode", "TEXT")
+        _ensure_column(conn, "backlog_items", "credited_seconds", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(
+            conn,
+            "timer_state",
+            "backlog_item_id",
+            "INTEGER REFERENCES backlog_items(id) ON DELETE CASCADE",
+        )
+        _ensure_column(
+            conn,
+            "study_sessions",
+            "task_id",
+            "INTEGER REFERENCES daily_tasks(id) ON DELETE CASCADE",
+        )
+        _ensure_column(
+            conn,
+            "study_sessions",
+            "backlog_item_id",
+            "INTEGER REFERENCES backlog_items(id) ON DELETE CASCADE",
+        )
+        _ensure_column(conn, "study_sessions", "source", "TEXT NOT NULL DEFAULT 'stopwatch'")
+
+        conn.executescript(
+            """
             CREATE INDEX IF NOT EXISTS idx_daily_tasks_date ON daily_tasks(date);
             CREATE INDEX IF NOT EXISTS idx_study_sessions_date ON study_sessions(study_date);
+            CREATE INDEX IF NOT EXISTS idx_study_sessions_task_id ON study_sessions(task_id);
+            CREATE INDEX IF NOT EXISTS idx_study_sessions_backlog_id ON study_sessions(backlog_item_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_quick_task
+                ON study_sessions(task_id) WHERE task_id IS NOT NULL AND source = 'quick';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_quick_backlog
+                ON study_sessions(backlog_item_id) WHERE backlog_item_id IS NOT NULL AND source = 'quick';
             CREATE INDEX IF NOT EXISTS idx_backlog_status ON backlog_items(status);
             CREATE INDEX IF NOT EXISTS idx_dsa_questions_date ON dsa_questions(date);
             """
@@ -214,11 +271,17 @@ def seed_defaults(conn: sqlite3.Connection) -> None:
         """
         INSERT OR IGNORE INTO settings (
             id, user_name, semester_start_date, start_date, daily_target_minutes,
-            auto_sync_daily_target, streak_min_minutes, timezone, theme,
+            auto_sync_daily_target, dsa_revision_minutes, streak_min_minutes, timezone, theme,
             daily_reminder_enabled, daily_reminder_time, sql_auto_disable_after_10_days
-        ) VALUES (1, 'Aman', NULL, ?, 360, 1, 60, ?, 'dark', 0, '20:00', 1)
+        ) VALUES (1, 'Aman', ?, ?, 360, 1, 25, 60, ?, 'dark', 0, '20:00', 1)
         """,
-        (DEFAULT_START_DATE, DEFAULT_TIMEZONE),
+        (DEFAULT_SEMESTER_START_DATE, DEFAULT_START_DATE, DEFAULT_TIMEZONE),
+    )
+
+    # Ensure existing unconfigured settings receive the default 8 January 2027 semester start date
+    conn.execute(
+        "UPDATE settings SET semester_start_date = ? WHERE id = 1 AND semester_start_date IS NULL",
+        (DEFAULT_SEMESTER_START_DATE,),
     )
 
     for key, name, short_name, target, enabled, sort_order in DEFAULT_SUBJECTS:
@@ -239,13 +302,13 @@ def seed_defaults(conn: sqlite3.Connection) -> None:
             )
 
     now_iso = utc_now_iso()
-    for timer_key, subject_key, task_key, label in DEFAULT_TIMERS:
+    for timer_key, subject_key, task_key, backlog_item_id, label in DEFAULT_TIMERS:
         conn.execute(
             """
             INSERT OR IGNORE INTO timer_state (
-                timer_key, subject_key, task_key, label, status,
+                timer_key, subject_key, task_key, backlog_item_id, label, status,
                 started_at, accumulated_seconds, active_date, updated_at
-            ) VALUES (?, ?, ?, ?, 'idle', NULL, 0, NULL, ?)
+            ) VALUES (?, ?, ?, ?, ?, 'idle', NULL, 0, NULL, ?)
             """,
-            (timer_key, subject_key, task_key, label, now_iso),
+            (timer_key, subject_key, task_key, backlog_item_id, label, now_iso),
         )

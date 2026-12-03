@@ -1,16 +1,22 @@
 import React, { useState } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Circle,
   ExternalLink,
+  Maximize2,
+  Pause,
+  Play,
   RefreshCw,
+  RotateCcw,
+  Square,
 } from "lucide-react";
 import { useStudy } from "../context/StudyContext";
 import { TimerWidget } from "../components/TimerWidget";
 import type { DailyTask } from "../types";
-import { formatDurationShort } from "../utils/time";
+import { formatDurationShort, formatHMS, getLiveTimerSeconds } from "../utils/time";
 
 const DIFFICULTY_STYLES: Record<string, string> = {
   Easy: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
@@ -24,7 +30,15 @@ interface QuestionRowProps {
 }
 
 const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }) => {
-  const { updateTask, updateDsaQuestion } = useStudy();
+  const {
+    requestTaskToggle,
+    updateDsaQuestion,
+    getTimerByKey,
+    timerAction,
+    nowMs,
+    enterFocusMode,
+  } = useStudy();
+
   const [expanded, setExpanded] = useState(true);
   const details = task.dsa_details;
 
@@ -34,34 +48,34 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
   const [difficulty, setDifficulty] = useState<"" | "Easy" | "Medium" | "Hard">(
     details?.difficulty || ""
   );
-  const [timeSpent, setTimeSpent] = useState(
-    details?.time_spent_minutes ? String(details.time_spent_minutes) : ""
-  );
   const [notes, setNotes] = useState(details?.notes || "");
   const [savedNotice, setSavedNotice] = useState(false);
 
-  // Sync topic when revision topic regenerates
   React.useEffect(() => {
     setTopic(details?.topic || "");
   }, [details?.topic]);
 
   const done = task.status === "completed";
+  const timer = getTimerByKey(task.task_key);
+  const elapsed = timer ? getLiveTimerSeconds(timer, nowMs) : 0;
+  const isRunning = timer?.status === "running";
+  const isPaused = timer?.status === "paused";
+  const isIdle = !timer || timer.status === "idle";
 
-  const persistFields = async (overrides?: Partial<{
-    topic: string;
-    question_name: string;
-    leetcode_url: string;
-    difficulty: "" | "Easy" | "Medium" | "Hard";
-    time_spent_minutes: number;
-    notes: string;
-  }>) => {
+  const persistFields = async (
+    overrides?: Partial<{
+      topic: string;
+      question_name: string;
+      leetcode_url: string;
+      difficulty: "" | "Easy" | "Medium" | "Hard";
+      notes: string;
+    }>
+  ) => {
     await updateDsaQuestion(task.id, {
       topic: overrides?.topic ?? topic,
       question_name: overrides?.question_name ?? questionName,
       leetcode_url: overrides?.leetcode_url ?? leetcodeUrl,
       difficulty: overrides?.difficulty ?? difficulty,
-      time_spent_minutes:
-        overrides?.time_spent_minutes ?? (Number(timeSpent) || 0),
       notes: overrides?.notes ?? notes,
     });
     setSavedNotice(true);
@@ -77,10 +91,16 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() =>
-              updateTask(task.id, { status: done ? "pending" : "completed" })
+            disabled={!done && !isIdle}
+            onClick={() => requestTaskToggle(task)}
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40 disabled:cursor-not-allowed"
+            title={
+              !done && !isIdle
+                ? "Stopwatch is active — click Complete on stopwatch to save actual time"
+                : done
+                  ? "Undo completion"
+                  : `Quick Complete (+${task.target_minutes}m)`
             }
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             aria-label={`Toggle ${task.title}`}
           >
             {done ? (
@@ -99,11 +119,19 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
                     : "text-[var(--text-primary)]"
                 }`}
               >
-                {task.title}
+                {task.title} — {task.target_minutes} minutes
               </span>
+
+              {done && task.completion_mode && (
+                <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {task.completion_mode === "stopwatch" ? "Stopwatch" : "Quick"} ·{" "}
+                  {formatDurationShort(task.credited_seconds)}
+                </span>
+              )}
+
               {questionName && (
                 <span className="text-xs font-medium text-indigo-500">
-                  — {questionName}
+                  · {questionName}
                 </span>
               )}
               {difficulty && (
@@ -122,10 +150,111 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {savedNotice && (
-            <span className="text-[11px] font-medium text-emerald-500">Saved</span>
+            <span className="mr-1 text-[11px] font-medium text-emerald-500">Saved</span>
           )}
+
+          {/* Individual Question Stopwatch Controls */}
+          {timer && !done && (
+            <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isRunning
+                    ? "bg-emerald-500 animate-pulse"
+                    : isPaused
+                      ? "bg-amber-500"
+                      : "bg-[var(--border-strong)]"
+                }`}
+              />
+              <span className="font-mono-tabular text-xs font-medium text-[var(--text-primary)] mr-1">
+                {formatHMS(elapsed)}
+              </span>
+
+              {isIdle && (
+                <button
+                  type="button"
+                  onClick={() => timerAction(timer.timer_key, "start")}
+                  className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                  title="Start question stopwatch"
+                >
+                  <Play className="inline h-3 w-3 mr-0.5" />
+                  Start
+                </button>
+              )}
+              {isRunning && (
+                <button
+                  type="button"
+                  onClick={() => timerAction(timer.timer_key, "pause")}
+                  className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                >
+                  <Pause className="inline h-3 w-3 mr-0.5" />
+                  Pause
+                </button>
+              )}
+              {isPaused && (
+                <button
+                  type="button"
+                  onClick={() => timerAction(timer.timer_key, "resume")}
+                  className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                >
+                  <Play className="inline h-3 w-3 mr-0.5" />
+                  Resume
+                </button>
+              )}
+              {!isIdle && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => timerAction(timer.timer_key, "stop")}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    title="Stop & save elapsed time"
+                  >
+                    <Square className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      timerAction(timer.timer_key, "stop", { completeTask: true })
+                    }
+                    className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
+                    title="Complete question with actual stopwatch time"
+                  >
+                    <Check className="inline h-3 w-3 mr-0.5" />
+                    Complete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => timerAction(timer.timer_key, "reset")}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                    title="Reset stopwatch"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => enterFocusMode(timer.timer_key)}
+                className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                title="Focus Mode"
+              >
+                <Maximize2 className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {done && (
+            <button
+              type="button"
+              onClick={() => requestTaskToggle(task)}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Undo
+            </button>
+          )}
+
           {validUrl && (
             <a
               href={leetcodeUrl.trim()}
@@ -137,6 +266,7 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
               <ExternalLink className="h-3 w-3" />
             </a>
           )}
+
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
@@ -195,41 +325,24 @@ const DsaQuestionRow: React.FC<QuestionRowProps> = ({ task, isRevision = false }
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
-                  Difficulty
-                </label>
-                <select
-                  value={difficulty}
-                  onChange={(e) => {
-                    const val = e.target.value as "" | "Easy" | "Medium" | "Hard";
-                    setDifficulty(val);
-                    persistFields({ difficulty: val });
-                  }}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
-                >
-                  <option value="">Select</option>
-                  <option value="Easy">Easy</option>
-                  <option value="Medium">Medium</option>
-                  <option value="Hard">Hard</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
-                  Time (min)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={timeSpent}
-                  onChange={(e) => setTimeSpent(e.target.value)}
-                  onBlur={() => persistFields()}
-                  placeholder="30"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]">
+                Difficulty
+              </label>
+              <select
+                value={difficulty}
+                onChange={(e) => {
+                  const val = e.target.value as "" | "Easy" | "Medium" | "Hard";
+                  setDifficulty(val);
+                  persistFields({ difficulty: val });
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="">Select</option>
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
+              </select>
             </div>
           </div>
 
@@ -276,14 +389,13 @@ export const DsaPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
         <div>
           <h1 className="text-xl font-semibold text-[var(--text-primary)]">
             DSA Tracker
           </h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Daily target: {dsaTargetMin} minutes (2.5 hours) · Log the questions you choose to solve.
+            Daily target: {dsaTargetMin} minutes (2.5 hours) · Quick-complete (25m each) or use each question&apos;s stopwatch.
           </p>
         </div>
         <div className="text-right">
@@ -299,7 +411,7 @@ export const DsaPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Dedicated DSA Timer */}
+      {/* General DSA Study Stopwatch (for extra DSA practice / reading) */}
       <TimerWidget
         timerKey="dsa"
         targetMinutes={dsaTargetMin}

@@ -1,19 +1,20 @@
 import React, { useEffect, useState } from "react";
-import { Archive, Check, RotateCcw, SkipForward } from "lucide-react";
+import { Archive, Check, Maximize2, Pause, Play, RotateCcw, SkipForward, Square } from "lucide-react";
 import { api } from "../api";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { useStudy } from "../context/StudyContext";
 import type { BacklogItem } from "../types";
-import { formatDisplayDate } from "../utils/time";
+import { formatDisplayDate, formatDurationShort, formatHMS, getLiveTimerSeconds } from "../utils/time";
 
 type FilterStatus = "pending" | "completed" | "skipped" | "all";
 
 export const BacklogPage: React.FC = () => {
-  const { refreshDay } = useStudy();
+  const { refreshDay, getTimerByKey, timerAction, nowMs, enterFocusMode } = useStudy();
   const [filter, setFilter] = useState<FilterStatus>("pending");
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [skipTarget, setSkipTarget] = useState<BacklogItem | null>(null);
+  const [undoTarget, setUndoTarget] = useState<BacklogItem | null>(null);
 
   const loadBacklog = async (statusFilter: FilterStatus = filter) => {
     setLoading(true);
@@ -34,7 +35,15 @@ export const BacklogPage: React.FC = () => {
     await Promise.all([loadBacklog(filter), refreshDay()]);
   };
 
-  // Group items by origin_date
+  const handleBacklogTimer = async (
+    itemId: number,
+    action: "start" | "pause" | "resume" | "stop" | "reset",
+    completeTask = false
+  ) => {
+    await timerAction(`backlog_${itemId}`, action, { completeTask });
+    await loadBacklog(filter);
+  };
+
   const grouped = items.reduce<Record<string, BacklogItem[]>>((acc, item) => {
     (acc[item.origin_date] = acc[item.origin_date] || []).push(item);
     return acc;
@@ -47,7 +56,7 @@ export const BacklogPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-semibold text-[var(--text-primary)]">Backlog</h1>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Unfinished tasks from previous days carry forward automatically without increasing today&apos;s target.
+            Completing a backlog task credits its study time to today&apos;s total without altering past records or today&apos;s target.
           </p>
         </div>
 
@@ -68,6 +77,12 @@ export const BacklogPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {filter === "pending" && items.length > 0 && (
+        <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          PREVIOUS DAY BACKLOG
+        </div>
+      )}
 
       {loading ? (
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
@@ -99,75 +114,166 @@ export const BacklogPage: React.FC = () => {
               </div>
 
               <div className="divide-y divide-[var(--border-subtle)]">
-                {grouped[originDate].map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                          {item.subject_name}
-                        </span>
-                        <span
-                          className={`text-sm font-medium ${
-                            item.status === "completed"
-                              ? "line-through text-[var(--text-muted)]"
-                              : item.status === "skipped"
-                                ? "text-[var(--text-muted)]"
-                                : "text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {item.task_title}
-                        </span>
+                {grouped[originDate].map((item) => {
+                  const timer = getTimerByKey(`backlog_${item.id}`);
+                  const elapsed = timer ? getLiveTimerSeconds(timer, nowMs) : 0;
+                  const isRunning = timer?.status === "running";
+                  const isPaused = timer?.status === "paused";
+                  const isIdle = !timer || timer.status === "idle";
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                            {item.subject_name}
+                          </span>
+                          <span
+                            className={`text-sm font-medium ${
+                              item.status === "completed"
+                                ? "line-through text-[var(--text-muted)]"
+                                : item.status === "skipped"
+                                  ? "text-[var(--text-muted)]"
+                                  : "text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {item.task_title}
+                          </span>
+                          {item.status === "completed" && item.completion_mode && (
+                            <span className="rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                              {item.completion_mode === "stopwatch" ? "Stopwatch" : "Quick"} ·{" "}
+                              {formatDurationShort(item.credited_seconds)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span>Original date: {formatDisplayDate(item.origin_date)}</span>
+                          <span>·</span>
+                          <span>Duration: {item.original_target_minutes}m</span>
+                          <span>·</span>
+                          <span className="capitalize">Status: {item.status}</span>
+                          {item.resolved_date && (
+                            <>
+                              <span>·</span>
+                              <span>Resolved on {formatDisplayDate(item.resolved_date)}</span>
+                            </>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                        <span>Target: {item.original_target_minutes}m</span>
-                        <span>·</span>
-                        <span className="capitalize">Status: {item.status}</span>
-                        {item.resolved_date && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.status === "pending" ? (
                           <>
-                            <span>·</span>
-                            <span>Resolved on {formatDisplayDate(item.resolved_date)}</span>
+                            {/* Mode B: Stopwatch for backlog item */}
+                            <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1">
+                              <span className="font-mono-tabular text-xs font-medium text-[var(--text-primary)] mr-1">
+                                {formatHMS(elapsed)}
+                              </span>
+                              {isIdle && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBacklogTimer(item.id, "start")}
+                                  className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                                  title="Track backlog item with stopwatch"
+                                >
+                                  <Play className="inline h-3 w-3 mr-0.5" />
+                                  Start
+                                </button>
+                              )}
+                              {isRunning && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBacklogTimer(item.id, "pause")}
+                                  className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                                >
+                                  <Pause className="inline h-3 w-3 mr-0.5" />
+                                  Pause
+                                </button>
+                              )}
+                              {isPaused && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleBacklogTimer(item.id, "resume")}
+                                  className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-indigo-500"
+                                >
+                                  <Play className="inline h-3 w-3 mr-0.5" />
+                                  Resume
+                                </button>
+                              )}
+                              {!isIdle && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBacklogTimer(item.id, "stop")}
+                                    className="rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                                    title="Stop & save elapsed time"
+                                  >
+                                    <Square className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBacklogTimer(item.id, "stop", true)}
+                                    className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
+                                    title="Complete with actual stopwatch time"
+                                  >
+                                    <Check className="inline h-3 w-3 mr-0.5" />
+                                    Complete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => enterFocusMode(`backlog_${item.id}`)}
+                                    className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                                    title="Focus Mode"
+                                  >
+                                    <Maximize2 className="h-3 w-3" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+
+                            {/* Mode A: Quick Completion */}
+                            <button
+                              type="button"
+                              disabled={!isIdle}
+                              onClick={() => handleAction(item.id, "complete")}
+                              title={
+                                !isIdle
+                                  ? "Stopwatch active — use Complete on stopwatch"
+                                  : `Quick Complete (+${item.original_target_minutes}m today)`
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              Quick Complete (+{item.original_target_minutes}m)
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setSkipTarget(item)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            >
+                              <SkipForward className="h-3.5 w-3.5" />
+                              Skip
+                            </button>
                           </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setUndoTarget(item)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            Undo / Restore
+                          </button>
                         )}
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {item.status === "pending" ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleAction(item.id, "complete")}
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            Complete
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSkipTarget(item)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                          >
-                            <SkipForward className="h-3.5 w-3.5" />
-                            Skip
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleAction(item.id, "reopen")}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          Restore to Pending
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -191,6 +297,31 @@ export const BacklogPage: React.FC = () => {
           await handleAction(id, "skip");
         }}
         onCancel={() => setSkipTarget(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(undoTarget)}
+        title="Restore Backlog Task to Pending?"
+        variant="warning"
+        description={
+          undoTarget
+            ? undoTarget.status === "completed"
+              ? `Undo completion of "${undoTarget.task_title}"? This will reverse ${formatDurationShort(
+                  undoTarget.credited_seconds
+                )} credited on ${
+                  undoTarget.resolved_date ? formatDisplayDate(undoTarget.resolved_date) : "completion"
+                } and return it to pending backlog.`
+              : `Restore "${undoTarget.task_title}" back to pending backlog?`
+            : ""
+        }
+        confirmLabel="Restore to Pending"
+        onConfirm={async () => {
+          if (!undoTarget) return;
+          const id = undoTarget.id;
+          setUndoTarget(null);
+          await handleAction(id, "reopen");
+        }}
+        onCancel={() => setUndoTarget(null)}
       />
     </div>
   );

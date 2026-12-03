@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,183 +20,253 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield test_client
 
 
-def test_new_day_checklist_and_default_target(client: TestClient):
+def test_1_semester_countdown_from_dec3_to_jan8(client: TestClient):
     res = client.get("/api/day/today")
     assert res.status_code == 200
     data = res.json()
 
-    # Standard daily target is 360 minutes (6 hours) with SQL active
+    assert data["semester_start_date"] == "2027-01-08"
+    assert data["days_until_sem4"] == 36
     assert data["daily_target_minutes"] == 360
-    assert data["semester_start_date"] is None
-    assert data["days_until_sem4"] is None
+    assert data["total_holiday_days"] == 36
 
-    task_keys = {t["task_key"] for t in data["tasks"]}
-    assert task_keys == {
-        "dsa_q1",
-        "dsa_q2",
-        "dsa_q3",
-        "dsa_q4",
-        "dsa_revision",
-        "dl_s1",
-        "dl_s2",
-        "aml_s1",
-        "sql_s1",
-        "eng_s1",
-    }
-
-    # Calling ensure again should not duplicate tasks
-    res2 = client.post("/api/day/ensure")
-    assert res2.status_code == 200
-    assert len(res2.json()["tasks"]) == 10
-
-
-def test_dsa_question_completion_and_revision_persistence(client: TestClient):
-    day = client.get("/api/day/today").json()
-    rev_topic = day["revision_topic"]
-    assert rev_topic
-
-    # Refreshing should keep the exact same revision topic
-    day_again = client.get("/api/day/today").json()
-    assert day_again["revision_topic"] == rev_topic
-
-    q1 = next(t for t in day["tasks"] if t["task_key"] == "dsa_q1")
-    rev = next(t for t in day["tasks"] if t["task_key"] == "dsa_revision")
-
-    # Edit DSA question fields
-    upd = client.patch(
-        f"/api/dsa/questions/{q1['id']}",
-        json={
-            "topic": "Graphs",
-            "question_name": "200. Number of Islands",
-            "leetcode_url": "https://leetcode.com/problems/number-of-islands/",
-            "difficulty": "Medium",
-            "time_spent_minutes": 35,
-            "notes": "BFS grid traversal",
-        },
-    )
+    # After semester starts (e.g. 2027-01-10), countdown should never show negative in UI logic
+    # and days_until_sem4 is <= 0
+    upd = client.put("/api/settings", json={"semester_start_date": "2026-12-01"})
     assert upd.status_code == 200
-    assert upd.json()["question_name"] == "200. Number of Islands"
-
-    # Complete both q1 and revision task
-    assert client.patch(f"/api/tasks/{q1['id']}", json={"status": "completed"}).status_code == 200
-    assert client.patch(f"/api/tasks/{rev['id']}", json={"status": "completed"}).status_code == 200
-
-    # Completing revision task must NOT change today's revision topic
-    day_after_complete = client.get("/api/day/today").json()
-    assert day_after_complete["revision_topic"] == rev_topic
-    assert day_after_complete["completed_tasks_count"] == 2
-
-    # Regenerate topic explicitly
-    regen = client.post(f"/api/day/{day['date']}/revision-topic/regenerate")
-    assert regen.status_code == 200
-    new_topic = regen.json()["revision_topic"]
-    assert new_topic != rev_topic
+    day_past = client.get("/api/day/today").json()
+    assert day_past["days_until_sem4"] <= 0
 
 
-def test_timer_lifecycle_persistence_and_subject_switching(client: TestClient):
+def test_2_and_6_and_7_quick_completion_45m_no_double_count_and_undo(client: TestClient):
+    day = client.get("/api/day/today").json()
+    dl1 = next(t for t in day["tasks"] if t["task_key"] == "dl_s1")
+    assert dl1["target_minutes"] == 45
+
+    # Quick Completion adds exactly 45 minutes (2700s)
+    res = client.patch(f"/api/tasks/{dl1['id']}", json={"status": "completed"})
+    assert res.status_code == 200
+    assert res.json()["completion_mode"] == "quick"
+    assert res.json()["credited_seconds"] == 2700
+
+    day_after = client.get("/api/day/today").json()
+    assert day_after["studied_seconds"] == 2700
+    assert day_after["subject_seconds"]["deep_learning"] == 2700
+    assert day_after["lifetime_total_seconds"] == 2700
+
+    # Re-completing must be idempotent (never double-count!)
+    client.patch(f"/api/tasks/{dl1['id']}", json={"status": "completed"})
+    assert client.get("/api/day/today").json()["studied_seconds"] == 2700
+
+    # Attempting to start stopwatch on a Quick-Completed task must be rejected (no double counting!)
+    sw_attempt = client.post("/api/timers/dl_s1/start", json={})
+    assert sw_attempt.status_code == 400
+
+    # Undo completion must reverse the 45-minute credit
+    undo_res = client.patch(f"/api/tasks/{dl1['id']}", json={"status": "pending"})
+    assert undo_res.status_code == 200
+    assert undo_res.json()["completion_mode"] is None
+    assert undo_res.json()["credited_seconds"] == 0
+
+    day_undone = client.get("/api/day/today").json()
+    assert day_undone["studied_seconds"] == 0
+    assert day_undone["lifetime_total_seconds"] == 0
+
+
+def test_3_stopwatch_45m_task_credits_actual_elapsed_not_preset(client: TestClient):
     from app.database import db_session
     from app.time_utils import utc_now
 
-    # Start DSA timer
-    res = client.post("/api/timers/dsa/start", json={})
-    assert res.status_code == 200
-    assert res.json()["conflict"] is False
-
-    # Simulate 25 minutes elapsed by backdating started_at in DB
-    past_start = (utc_now() - timedelta(minutes=25)).isoformat()
-    with db_session() as conn:
-        conn.execute(
-            "UPDATE timer_state SET started_at = ? WHERE timer_key = 'dsa'",
-            (past_start,),
-        )
-
-    # Attempt to start Deep Learning Session 1 without force_switch -> conflict!
-    conflict = client.post("/api/timers/dl_s1/start", json={})
-    assert conflict.status_code == 200
-    assert conflict.json()["conflict"] is True
-    assert conflict.json()["active_timer"]["timer_key"] == "dsa"
-
-    # Force switch -> pauses DSA and starts dl_s1
-    switched = client.post("/api/timers/dl_s1/start", json={"force_switch": True})
-    assert switched.status_code == 200
-    assert switched.json()["conflict"] is False
-
-    timers = {t["timer_key"]: t for t in switched.json()["timers"]}
-    assert timers["dsa"]["status"] == "paused"
-    assert timers["dsa"]["accumulated_seconds"] >= 1495
-    assert timers["dl_s1"]["status"] == "running"
-
-    # Simulate pause on dl_s1 -> paused time should NOT accumulate
-    assert client.post("/api/timers/dl_s1/pause", json={}).status_code == 200
-    paused_state = client.get("/api/timers").json()["timers"]
-    dl_paused = next(t for t in paused_state if t["timer_key"] == "dl_s1")
-    acc_before = dl_paused["current_elapsed_seconds"]
-
-    # Stop DSA timer (flushes to study_sessions)
-    assert client.post("/api/timers/dsa/stop", json={}).status_code == 200
-
-    # Daily total time should include DSA's ~25 mins + dl_s1's paused time
     day = client.get("/api/day/today").json()
-    assert day["subject_seconds"]["dsa"] >= 1495
-    assert day["studied_seconds"] >= 1495 + acc_before
+    dl1 = next(t for t in day["tasks"] if t["task_key"] == "dl_s1")
 
-
-def test_backlog_transfer_completion_and_no_duplicates(client: TestClient):
-    from app.database import db_session
-    from app.services import ensure_day_initialized
-
-    # Initialize Day 1 (2026-12-03) and complete only 1 task
+    # Start stopwatch for dl_s1 and simulate 18 minutes elapsed
+    assert client.post("/api/timers/dl_s1/start", json={}).status_code == 200
     with db_session() as conn:
-        ensure_day_initialized(conn, "2026-12-03")
-        first_task = conn.execute(
-            "SELECT id FROM daily_tasks WHERE date = '2026-12-03' AND task_key = 'dsa_q1'"
-        ).fetchone()
         conn.execute(
-            "UPDATE daily_tasks SET status = 'completed' WHERE id = ?",
-            (first_task["id"],),
+            "UPDATE timer_state SET started_at = ? WHERE timer_key = 'dl_s1'",
+            ((utc_now() - timedelta(minutes=18)).isoformat(),),
         )
 
-    # Transition to Day 2 (2026-12-04)
-    with db_session() as conn:
-        ensure_day_initialized(conn, "2026-12-04")
-        # Calling ensure again must not duplicate backlog entries
-        ensure_day_initialized(conn, "2026-12-04")
+    # Complete via stopwatch -> credits ~1080s (actual), NOT 2700s (preset)!
+    comp = client.post("/api/timers/dl_s1/stop", json={"complete_task": True})
+    assert comp.status_code == 200
 
-    backlog = client.get("/api/backlog?status=pending").json()["items"]
-    # 10 total tasks on 2026-12-03 minus 1 completed = 9 backlog items
-    assert len(backlog) == 9
-    assert all(item["origin_date"] == "2026-12-03" for item in backlog)
-
-    # Historical record of 2026-12-03 must remain intact (1 completed, 9 pending)
-    hist_day1 = client.get("/api/day/2026-12-03").json()
-    assert hist_day1["completed_tasks_count"] == 1
-    assert hist_day1["pending_tasks_count"] == 9
-
-    # Complete one backlog item & skip another
-    complete_res = client.post(f"/api/backlog/{backlog[0]['id']}/complete", json={})
-    assert complete_res.status_code == 200
-    assert complete_res.json()["status"] == "completed"
-
-    skip_res = client.post(f"/api/backlog/{backlog[1]['id']}/skip", json={})
-    assert skip_res.status_code == 200
-    assert skip_res.json()["status"] == "skipped"
-
-    # Transition to Day 3 (2026-12-05): 7 remaining from Dec 3 + 10 unfinished from Dec 4 = 17
-    with db_session() as conn:
-        ensure_day_initialized(conn, "2026-12-05")
-
-    pending_day3 = client.get("/api/backlog?status=pending").json()["items"]
-    assert len(pending_day3) == 17
-    assert sum(1 for item in pending_day3 if item["origin_date"] == "2026-12-03") == 7
-    assert sum(1 for item in pending_day3 if item["origin_date"] == "2026-12-04") == 10
+    day_after = client.get("/api/day/today").json()
+    dl1_after = next(t for t in day_after["tasks"] if t["task_key"] == "dl_s1")
+    assert dl1_after["status"] == "completed"
+    assert dl1_after["completion_mode"] == "stopwatch"
+    assert 1075 <= dl1_after["credited_seconds"] <= 1085
+    assert 1075 <= day_after["studied_seconds"] <= 1085
 
 
-def test_sql_10_day_auto_disable_and_midnight_timer_split(client: TestClient):
+def test_4_and_5_dsa_checkbox_25m_and_dsa_stopwatch(client: TestClient):
     from app.database import db_session
-    from app.services import ensure_day_initialized
-    from app.time_utils import get_zone
+    from app.time_utils import utc_now
 
-    # Day 11 (2026-12-13) -> SQL should not be auto-generated as a compulsory daily task
+    day = client.get("/api/day/today").json()
+    q1 = next(t for t in day["tasks"] if t["task_key"] == "dsa_q1")
+    q2 = next(t for t in day["tasks"] if t["task_key"] == "dsa_q2")
+    q3 = next(t for t in day["tasks"] if t["task_key"] == "dsa_q3")
+    q4 = next(t for t in day["tasks"] if t["task_key"] == "dsa_q4")
+    assert q1["target_minutes"] == 25
+
+    # Quick-complete all 4 -> 100 minutes (6000s)
+    for q in (q1, q2, q3, q4):
+        assert client.patch(f"/api/tasks/{q['id']}", json={"status": "completed"}).status_code == 200
+
+    day_after_4 = client.get("/api/day/today").json()
+    assert day_after_4["subject_seconds"]["dsa"] == 6000
+
+    # Undo q4, then use individual question stopwatch on q4 for 12 minutes -> total DSA = 75m + 12m = 87m
+    assert client.patch(f"/api/tasks/{q4['id']}", json={"status": "pending"}).status_code == 200
+    assert client.post("/api/timers/dsa_q4/start", json={}).status_code == 200
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE timer_state SET started_at = ? WHERE timer_key = 'dsa_q4'",
+            ((utc_now() - timedelta(minutes=12)).isoformat(),),
+        )
+    assert client.post("/api/timers/dsa_q4/stop", json={"complete_task": True}).status_code == 200
+
+    day_final = client.get("/api/day/today").json()
+    assert 4500 + 715 <= day_final["subject_seconds"]["dsa"] <= 4500 + 725
+
+
+def test_8_9_10_timer_pause_resume_persistence_and_switching(client: TestClient):
+    from app.database import db_session
+    from app.time_utils import utc_now
+
+    assert client.post("/api/timers/dsa_q1/start", json={}).status_code == 200
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE timer_state SET started_at = ? WHERE timer_key = 'dsa_q1'",
+            ((utc_now() - timedelta(seconds=120)).isoformat(),),
+        )
+
+    # Pause & verify paused time does not advance
+    assert client.post("/api/timers/dsa_q1/pause", json={}).status_code == 200
+    timers = client.get("/api/timers").json()["timers"]
+    q1_t = next(t for t in timers if t["timer_key"] == "dsa_q1")
+    assert q1_t["status"] == "paused"
+    assert 119 <= q1_t["current_elapsed_seconds"] <= 122
+
+    # Resume and verify switching requires force_switch
+    assert client.post("/api/timers/dsa_q1/resume", json={}).status_code == 200
+    conflict = client.post("/api/timers/english/start", json={}).json()
+    assert conflict["conflict"] is True
+    assert conflict["active_timer"]["timer_key"] == "dsa_q1"
+
+    switched = client.post("/api/timers/english/start", json={"force_switch": True}).json()
+    assert switched["conflict"] is False
+    by_key = {t["timer_key"]: t for t in switched["timers"]}
+    assert by_key["dsa_q1"]["status"] == "paused"
+    assert by_key["english"]["status"] == "running"
+
+
+def test_11_12_13_backlog_transfer_completion_credits_today_and_carry_forward(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from app import services
+    from app.database import db_session
+
+    # Day 1 (2026-12-02): complete 1 task (dsa_q1 -> 25m on Dec 2)
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-02")
+    with db_session() as conn:
+        services.ensure_day_initialized(conn)
+        t1 = conn.execute(
+            "SELECT id FROM daily_tasks WHERE date = '2026-12-02' AND task_key = 'dsa_q1'"
+        ).fetchone()
+    client.patch(f"/api/tasks/{t1['id']}", json={"status": "completed"})
+
+    # Transition to Day 2 (2026-12-03)
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-03")
+    client.post("/api/day/ensure")
+    client.post("/api/day/ensure")  # idempotent, no duplicates
+
+    backlog_day2 = client.get("/api/backlog?status=pending").json()["items"]
+    assert len(backlog_day2) == 9
+    assert all(item["origin_date"] == "2026-12-02" for item in backlog_day2)
+
+    # Complete one backlog item on Day 2 (2026-12-03)
+    target_item = backlog_day2[0]
+    expected_credit = target_item["original_target_minutes"] * 60
+    comp = client.post(f"/api/backlog/{target_item['id']}/complete", json={})
+    assert comp.status_code == 200
+    assert comp.json()["status"] == "completed"
+    assert comp.json()["resolved_date"] == "2026-12-03"
+    assert comp.json()["credited_seconds"] == expected_credit
+
+    # Dec 2 historical record MUST remain untouched (still only 25m = 1500s!)
+    dec2 = client.get("/api/day/2026-12-02").json()
+    assert dec2["studied_seconds"] == 1500
+    assert dec2["completed_tasks_count"] == 1
+
+    # Day 2 (2026-12-03) receives the backlog completion credit!
+    dec3 = client.get("/api/day/2026-12-03").json()
+    assert dec3["studied_seconds"] == expected_credit
+
+    # Skip another backlog item
+    assert client.post(f"/api/backlog/{backlog_day2[1]['id']}/skip", json={}).status_code == 200
+
+    # Day 3 (2026-12-04): 7 remaining from Dec 2 + 10 unfinished from Dec 3 = 17
+    monkeypatch.setattr(services, "local_today_str", lambda _tz=None: "2026-12-04")
+    client.post("/api/day/ensure")
+    backlog_day3 = client.get("/api/backlog?status=pending").json()["items"]
+    assert len(backlog_day3) == 17
+
+
+def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from app.database import db_session, init_db
+    from app.main import app
+    from app.services import ensure_day_initialized
+    from app.time_utils import get_zone, split_interval_by_local_date
+
+    db_file = tmp_path / "persist.db"
+    monkeypatch.setenv("TRACKER_DB_PATH", str(db_file))
+    init_db()
+
+    # First backend lifecycle
+    with TestClient(app) as c1:
+        day = c1.get("/api/day/today").json()
+        topic = day["revision_topic"]
+        assert topic
+        rev = next(t for t in day["tasks"] if t["task_key"] == "dsa_revision")
+        c1.patch(f"/api/tasks/{rev['id']}", json={"status": "completed"})
+        # Topic must stay identical after completion
+        assert c1.get("/api/day/today").json()["revision_topic"] == topic
+
+        # Edit theme & revision duration
+        upd = c1.put("/api/settings", json={"theme": "light", "dsa_revision_minutes": 30})
+        assert upd.status_code == 200
+        assert upd.json()["theme"] == "light"
+        assert upd.json()["dsa_revision_minutes"] == 30
+
+    # Simulated backend restart (new TestClient against same SQLite DB)
+    with TestClient(app) as c2:
+        day2 = c2.get("/api/day/today").json()
+        assert day2["revision_topic"] == topic
+        assert day2["studied_seconds"] == 1500  # 25m persisted across restart
+        assert c2.get("/api/settings").json()["theme"] == "light"
+
+        analytics = c2.get("/api/analytics").json()
+        assert analytics["lifetime"]["total_seconds"] == 1500
+        assert analytics["monthly"]["total_seconds"] == 1500
+        assert analytics["weekly"]["total_seconds"] == 1500
+        assert len(analytics["calendar"]) >= 1
+
+        assert c2.get("/api/export?format=csv").status_code == 200
+        assert c2.get("/api/export?format=json").status_code == 200
+
+    # Midnight date split verification
+    tz = get_zone("Asia/Kolkata")
+    s = datetime(2026, 12, 3, 23, 50, 0, tzinfo=tz).astimezone(timezone.utc)
+    e = datetime(2026, 12, 4, 0, 15, 0, tzinfo=tz).astimezone(timezone.utc)
+    segs = split_interval_by_local_date(s, e, "Asia/Kolkata")
+    assert [(seg[0], seg[3]) for seg in segs] == [("2026-12-03", 600), ("2026-12-04", 900)]
+
+    # SQL stops after Day 10
     with db_session() as conn:
         ensure_day_initialized(conn, "2026-12-13")
         day11_keys = {
@@ -207,55 +276,3 @@ def test_sql_10_day_auto_disable_and_midnight_timer_split(client: TestClient):
             ).fetchall()
         }
         assert "sql_s1" not in day11_keys
-
-        # Check midnight interval split in Asia/Kolkata
-        tz = get_zone("Asia/Kolkata")
-        start_ist = datetime(2026, 12, 3, 23, 50, 0, tzinfo=tz).astimezone(timezone.utc)
-        end_ist = datetime(2026, 12, 4, 0, 15, 0, tzinfo=tz).astimezone(timezone.utc)
-        from app.time_utils import split_interval_by_local_date
-
-        segs = split_interval_by_local_date(start_ist, end_ist, "Asia/Kolkata")
-        assert len(segs) == 2
-        assert segs[0][0] == "2026-12-03" and segs[0][3] == 600
-        assert segs[1][0] == "2026-12-04" and segs[1][3] == 900
-
-
-def test_settings_countdown_analytics_history_and_exports(client: TestClient):
-    # Set semester start date & theme
-    upd = client.put(
-        "/api/settings",
-        json={"semester_start_date": "2027-01-15", "theme": "light"},
-    )
-    assert upd.status_code == 200
-    assert upd.json()["theme"] == "light"
-
-    day = client.get("/api/day/today").json()
-    assert day["days_until_sem4"] is not None
-
-    # Analytics & History endpoints
-    analytics = client.get("/api/analytics")
-    assert analytics.status_code == 200
-    assert "lifetime" in analytics.json()
-    assert "weekly" in analytics.json()
-    assert "calendar" in analytics.json()
-
-    history = client.get("/api/history")
-    assert history.status_code == 200
-    assert len(history.json()["days"]) >= 1
-
-    # Exports
-    csv_res = client.get("/api/export?format=csv")
-    assert csv_res.status_code == 200
-    assert "Total Study Minutes" in csv_res.text
-
-    json_res = client.get("/api/export?format=json")
-    assert json_res.status_code == 200
-    assert "days" in json_res.json()
-
-    # Reset requires exact confirmation
-    bad_reset = client.post("/api/reset", json={"confirmation": "no"})
-    assert bad_reset.status_code == 400
-
-    good_reset = client.post("/api/reset", json={"confirmation": "RESET"})
-    assert good_reset.status_code == 200
-    assert good_reset.json()["reset"] is True

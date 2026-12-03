@@ -127,15 +127,20 @@ export const FocusModeOverlay: React.FC = () => {
             <button
               type="button"
               onClick={async () => {
+                const canComplete = Boolean(linkedTask) || Boolean(timer.backlog_item_id);
                 await timerAction(timer.timer_key, "stop", {
-                  completeTask: Boolean(linkedTask),
+                  completeTask: canComplete,
                 });
                 exitFocusMode();
               }}
               className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-5 py-2.5 text-sm font-medium text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400"
             >
-              {linkedTask ? <Check className="h-4 w-4" /> : <Square className="h-4 w-4" />}
-              {linkedTask ? "Complete & Save" : "Stop & Save"}
+              {linkedTask || timer.backlog_item_id ? (
+                <Check className="h-4 w-4" />
+              ) : (
+                <Square className="h-4 w-4" />
+              )}
+              {linkedTask || timer.backlog_item_id ? "Complete & Save" : "Stop & Save"}
             </button>
           )}
         </div>

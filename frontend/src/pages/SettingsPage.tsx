@@ -32,6 +32,7 @@ export const SettingsPage: React.FC = () => {
   const [semesterDate, setSemesterDate] = useState("");
   const [autoSyncTarget, setAutoSyncTarget] = useState(true);
   const [dailyTargetMin, setDailyTargetMin] = useState(360);
+  const [dsaRevisionMin, setDsaRevisionMin] = useState(25);
   const [streakMin, setStreakMin] = useState(60);
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [reminderEnabled, setReminderEnabled] = useState(false);
@@ -55,6 +56,7 @@ export const SettingsPage: React.FC = () => {
     setSemesterDate(settings.semester_start_date || "");
     setAutoSyncTarget(settings.auto_sync_daily_target);
     setDailyTargetMin(settings.daily_target_minutes);
+    setDsaRevisionMin(settings.dsa_revision_minutes);
     setStreakMin(settings.streak_min_minutes);
     setTheme(settings.theme);
     setReminderEnabled(settings.daily_reminder_enabled);
@@ -120,6 +122,7 @@ export const SettingsPage: React.FC = () => {
         clear_semester_start_date: !semesterDate,
         auto_sync_daily_target: autoSyncTarget,
         daily_target_minutes: Number(dailyTargetMin) || 360,
+        dsa_revision_minutes: Number(dsaRevisionMin) || 25,
         streak_min_minutes: Number(streakMin) || 60,
         theme,
         daily_reminder_enabled: reminderEnabled,
@@ -306,18 +309,33 @@ export const SettingsPage: React.FC = () => {
             )}
           </div>
 
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
-            <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-              Minimum Daily Minutes for Study Streak
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={720}
-              value={streakMin}
-              onChange={(e) => setStreakMin(Number(e.target.value))}
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-            />
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 space-y-2.5">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                Minimum Daily Minutes for Study Streak
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={720}
+                value={streakMin}
+                onChange={(e) => setStreakMin(Number(e.target.value))}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                DSA Revision Quick Completion Duration (minutes)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={240}
+                value={dsaRevisionMin}
+                onChange={(e) => setDsaRevisionMin(Number(e.target.value))}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              />
+            </div>
           </div>
         </div>
 

@@ -31,7 +31,7 @@ export const AnalyticsPage: React.FC = () => {
   const [selectedDay, setSelectedDay] = useState<DayPayload | null>(null);
   const [monthCursor, setMonthCursor] = useState<{ year: number; month: number }>({
     year: 2026,
-    month: 11, // 0-indexed -> December 2026
+    month: 11,
   });
 
   useEffect(() => {
@@ -83,9 +83,8 @@ export const AnalyticsPage: React.FC = () => {
     })
   );
 
-  // Calendar grid generation
   const firstDayOfMonth = new Date(Date.UTC(monthCursor.year, monthCursor.month, 1));
-  const startWeekday = firstDayOfMonth.getUTCDay(); // 0 = Sun
+  const startWeekday = firstDayOfMonth.getUTCDay();
   const daysInMonth = new Date(
     Date.UTC(monthCursor.year, monthCursor.month + 1, 0)
   ).getUTCDate();
@@ -110,44 +109,57 @@ export const AnalyticsPage: React.FC = () => {
           Analytics &amp; Calendar
         </h1>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Lifetime study metrics since {formatDisplayDate(data.lifetime.start_date)}, weekly report, and calendar log.
+          Daily, weekly, monthly, and lifetime study totals since {formatDisplayDate(data.lifetime.start_date)}.
         </p>
       </div>
 
-      {/* Lifetime Stats Grid */}
+      {/* Overview Metrics */}
       <section className="space-y-3">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Lifetime Totals
+          Lifetime &amp; Period Totals
         </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">Total Study Time</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Lifetime Hours</div>
             <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
               {secToHours(data.lifetime.total_seconds)}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">DSA Questions Done</div>
+            <div className="text-[11px] text-[var(--text-muted)]">Today</div>
             <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {data.lifetime.completed_dsa_questions}
+              {secToHours(data.today.studied_seconds)}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">Revision Questions</div>
+            <div className="text-[11px] text-[var(--text-muted)]">This Week</div>
             <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {data.lifetime.completed_revision_questions}
+              {secToHours(data.weekly.total_seconds)}
             </div>
           </div>
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">DSA Total Hours</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{data.monthly.month_label}</div>
             <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {secToHours(data.lifetime.by_subject_seconds.dsa || 0)}
+              {secToHours(data.monthly.total_seconds)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <div className="text-[11px] text-[var(--text-muted)]">Daily Average</div>
+            <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
+              {secToHours(data.lifetime.daily_average_seconds)}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <div className="text-[11px] text-[var(--text-muted)]">Task Completion</div>
+            <div className="mt-1 font-mono-tabular text-xl font-semibold text-emerald-500">
+              {data.lifetime.task_completion_percent}%
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {(["deep_learning", "advanced_ml", "sql", "english"] as const).map((key) => (
+        {/* Subject Totals + DSA Counts */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          {(["dsa", "deep_learning", "advanced_ml", "sql", "english"] as const).map((key) => (
             <div
               key={key}
               className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
@@ -160,6 +172,18 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             </div>
           ))}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+            <div className="text-[11px] text-[var(--text-muted)]">DSA Qs Done</div>
+            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+              {data.lifetime.completed_dsa_questions}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+            <div className="text-[11px] text-[var(--text-muted)]">Revision Qs</div>
+            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+              {data.lifetime.completed_revision_questions}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -202,6 +226,12 @@ export const AnalyticsPage: React.FC = () => {
               <span className="text-[var(--text-secondary)]">DSA Questions Solved</span>
               <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
                 {data.weekly.completed_dsa_questions}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+              <span className="text-[var(--text-secondary)]">Study Streak</span>
+              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                {data.lifetime.streak_days} days
               </span>
             </div>
             <div className="flex items-center justify-between">
@@ -292,7 +322,7 @@ export const AnalyticsPage: React.FC = () => {
               Study Calendar
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Click any recorded day to view its tasks and study breakdown.
+              Click any recorded day to view its tasks, subject breakdown, DSA questions, and notes.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -401,6 +431,20 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {(["dsa", "deep_learning", "advanced_ml", "sql", "english"] as const).map((k) => (
+                <div
+                  key={k}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <div className="text-[var(--text-muted)]">{SUBJECT_LABELS[k]}</div>
+                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                    {formatDurationShort(selectedDay.subject_seconds[k] || 0)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {selectedDay.tasks.map((t) => (
                 <div
@@ -415,6 +459,7 @@ export const AnalyticsPage: React.FC = () => {
                     }
                   >
                     {t.title}
+                    {t.dsa_details?.question_name ? ` — ${t.dsa_details.question_name}` : ""}
                   </span>
                   <span
                     className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize ${
@@ -428,6 +473,12 @@ export const AnalyticsPage: React.FC = () => {
                 </div>
               ))}
             </div>
+
+            {selectedDay.notes && (
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs text-[var(--text-secondary)]">
+                Notes: {selectedDay.notes}
+              </div>
+            )}
           </div>
         )}
       </section>
