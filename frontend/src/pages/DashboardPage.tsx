@@ -1,0 +1,522 @@
+import React, { useEffect, useState } from "react";
+import {
+  Archive,
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  Circle,
+  Flame,
+  Maximize2,
+  Pause,
+  Play,
+  Save,
+} from "lucide-react";
+import { api } from "../api";
+import { useStudy } from "../context/StudyContext";
+import type { NavPage } from "../components/Sidebar";
+import {
+  formatDisplayDate,
+  formatDurationShort,
+  formatHMS,
+  formatMinutesAsHours,
+  formatWeekday,
+  getGreeting,
+  getLiveTimerSeconds,
+} from "../utils/time";
+
+interface DashboardPageProps {
+  onNavigate: (page: NavPage) => void;
+}
+
+const SUBJECT_TO_PAGE: Record<string, NavPage> = {
+  dsa: "dsa",
+  deep_learning: "deep_learning",
+  advanced_ml: "advanced_ml",
+  sql: "sql",
+  english: "english",
+};
+
+const SUBJECT_DEFAULT_TIMER: Record<string, string> = {
+  dsa: "dsa",
+  deep_learning: "dl_s1",
+  advanced_ml: "advanced_ml",
+  sql: "sql",
+  english: "english",
+};
+
+export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
+  const {
+    dayData,
+    settings,
+    nowMs,
+    liveStudiedSeconds,
+    liveRemainingSeconds,
+    liveProgressPercent,
+    liveSubjectSeconds,
+    updateTask,
+    timerAction,
+    enterFocusMode,
+    refreshDay,
+  } = useStudy();
+
+  const [dayNotes, setDayNotes] = useState("");
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSavedAt, setNotesSavedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (dayData) {
+      setDayNotes(dayData.notes || "");
+    }
+  }, [dayData?.date, dayData?.notes]);
+
+  if (!dayData || !settings) return null;
+
+  const greeting = getGreeting(settings.timezone);
+  const activeSubjects = dayData.subjects.filter((s) => {
+    if (!s.enabled) return false;
+    if (s.key === "sql" && !dayData.sql_progress.active_for_date) return false;
+    return true;
+  });
+
+  const handleSaveNotes = async () => {
+    setNotesSaving(true);
+    try {
+      await api.updateDayNotes(dayData.date, dayNotes);
+      await refreshDay();
+      setNotesSavedAt("Saved");
+      setTimeout(() => setNotesSavedAt(null), 2000);
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+
+  // SVG circular ring calculation
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (liveProgressPercent / 100) * circumference;
+
+  return (
+    <div className="space-y-6">
+      {/* Top Hero Header */}
+      <div className="flex flex-col gap-4 border-b border-[var(--border-subtle)] pb-5 md:flex-row md:items-end md:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--text-muted)]">
+            <span>{formatWeekday(dayData.date)}</span>
+            <span>·</span>
+            <span>{formatDisplayDate(dayData.date)}</span>
+            <span>·</span>
+            <span>Day {dayData.sql_progress.holiday_day_number} of Break</span>
+          </div>
+          <h1 className="mt-1.5 text-xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-2xl">
+            {greeting}, {settings.user_name}
+          </h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            {dayData.motivational_message}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Study Streak */}
+          <div
+            className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
+            title={`Consecutive days with at least ${dayData.streak_min_minutes}m studied`}
+          >
+            <Flame
+              className={`h-4 w-4 ${
+                dayData.streak_days > 0 ? "text-amber-500" : "text-[var(--text-muted)]"
+              }`}
+            />
+            <div>
+              <div className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {dayData.streak_days} {dayData.streak_days === 1 ? "day" : "days"}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">Study Streak</div>
+            </div>
+          </div>
+
+          {/* Semester 4 Countdown */}
+          {dayData.days_until_sem4 !== null ? (
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+              <CalendarClock className="h-4 w-4 text-indigo-500" />
+              <div>
+                <div className="font-mono-tabular text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)]">
+                  {dayData.days_until_sem4 >= 0
+                    ? `${dayData.days_until_sem4} DAYS UNTIL SEMESTER 4`
+                    : "SEMESTER 4 STARTED"}
+                </div>
+                <div className="text-[10px] text-[var(--text-muted)]">
+                  Starts {formatDisplayDate(dayData.semester_start_date!)}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate("settings")}
+              className="flex items-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left transition hover:border-indigo-500 hover:bg-[var(--bg-subtle)]"
+            >
+              <CalendarClock className="h-4 w-4 text-[var(--text-muted)]" />
+              <div>
+                <div className="text-xs font-medium text-[var(--text-primary)]">
+                  Set Sem 4 Start Date
+                </div>
+                <div className="text-[10px] text-[var(--text-muted)]">
+                  Configure countdown in Settings
+                </div>
+              </div>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Today's Progress Overview Card */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-2">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-5">
+              <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
+                <svg className="h-24 w-24 -rotate-90" viewBox="0 0 100 100">
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r={radius}
+                    fill="none"
+                    stroke="var(--bg-subtle)"
+                    strokeWidth="7"
+                  />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r={radius}
+                    fill="none"
+                    stroke="#6366f1"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={strokeDashoffset}
+                    className="transition-all duration-500"
+                  />
+                </svg>
+                <div className="absolute text-center">
+                  <div className="font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
+                    {liveProgressPercent.toFixed(0)}%
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                  Today&apos;s Study Progress
+                </div>
+                <div className="mt-1 font-mono-tabular text-2xl font-semibold text-[var(--text-primary)]">
+                  {formatHMS(liveStudiedSeconds)}
+                </div>
+                <div className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Target:{" "}
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {formatMinutesAsHours(dayData.daily_target_minutes)}
+                  </span>{" "}
+                  · Remaining:{" "}
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {formatDurationShort(liveRemainingSeconds)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2.5 text-center">
+                <div className="font-mono-tabular text-lg font-semibold text-emerald-500">
+                  {dayData.completed_tasks_count}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">Completed</div>
+              </div>
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2.5 text-center">
+                <div className="font-mono-tabular text-lg font-semibold text-[var(--text-primary)]">
+                  {dayData.pending_tasks_count}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">Pending</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate("backlog")}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2.5 text-center transition hover:border-[var(--border-strong)]"
+              >
+                <div
+                  className={`font-mono-tabular text-lg font-semibold ${
+                    dayData.backlog_pending_count > 0
+                      ? "text-amber-500"
+                      : "text-[var(--text-primary)]"
+                  }`}
+                >
+                  {dayData.backlog_pending_count}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">Backlog</div>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div
+                className="h-full rounded-full bg-indigo-500 transition-all duration-500"
+                style={{ width: `${liveProgressPercent}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Today's Random Revision Topic + Backlog Alert */}
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div>
+            <div className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Daily DSA Revision Topic
+            </div>
+            <div className="mt-2 text-lg font-semibold text-[var(--text-primary)]">
+              {dayData.revision_topic || "—"}
+            </div>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">
+              Pick any LeetCode problem from this topic in your DSA checklist.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+            <button
+              type="button"
+              onClick={() => onNavigate("dsa")}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-500 hover:text-indigo-400"
+            >
+              Open DSA Tracker
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            {dayData.backlog_pending_count > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate("backlog")}
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+              >
+                <Archive className="h-3 w-3" />
+                {dayData.backlog_pending_count} in Backlog
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Subject Breakdown Cards */}
+      <div>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+            Today&apos;s Subjects
+          </h2>
+          <span className="text-xs text-[var(--text-muted)]">
+            Click a subject to open its checklist &amp; log
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {activeSubjects.map((subj) => {
+            const studied = liveSubjectSeconds[subj.key] || 0;
+            const targetSec = subj.daily_target_minutes * 60;
+            const pct = targetSec > 0 ? Math.min(100, Math.round((studied / targetSec) * 100)) : 0;
+            const subjTasks = dayData.tasks.filter((t) => t.subject_key === subj.key);
+            const doneTasks = subjTasks.filter((t) => t.status === "completed").length;
+
+            // Find matching running/paused timer for this subject, or default timer
+            const subjectTimer =
+              dayData.timers.find(
+                (t) => t.subject_key === subj.key && t.status === "running"
+              ) ||
+              dayData.timers.find(
+                (t) => t.subject_key === subj.key && t.status === "paused"
+              ) ||
+              dayData.timers.find(
+                (t) => t.timer_key === SUBJECT_DEFAULT_TIMER[subj.key]
+              );
+
+            const isRunning = subjectTimer?.status === "running";
+            const isPaused = subjectTimer?.status === "paused";
+            const timerElapsed = subjectTimer ? getLiveTimerSeconds(subjectTimer, nowMs) : 0;
+
+            return (
+              <div
+                key={subj.key}
+                className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 transition hover:border-[var(--border-strong)]"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(SUBJECT_TO_PAGE[subj.key])}
+                      className="text-left group"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-indigo-500 transition">
+                          {subj.short_name}
+                        </span>
+                        {subj.key === "sql" && (
+                          <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                            Day {dayData.sql_progress.holiday_day_number}/10
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {doneTasks}/{subjTasks.length} tasks · Target{" "}
+                        {formatMinutesAsHours(subj.daily_target_minutes)}
+                      </div>
+                    </button>
+
+                    <div className="text-right font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">
+                      {formatDurationShort(studied)}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        pct >= 100 ? "bg-emerald-500" : "bg-indigo-500"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {subjectTimer && (
+                  <div className="mt-3.5 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">
+                    <span className="font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">
+                      {formatHMS(timerElapsed)}
+                    </span>
+
+                    <div className="flex items-center gap-1.5">
+                      {isRunning ? (
+                        <button
+                          type="button"
+                          onClick={() => timerAction(subjectTimer.timer_key, "pause")}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                        >
+                          <Pause className="h-3 w-3" />
+                          Pause
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            timerAction(subjectTimer.timer_key, isPaused ? "resume" : "start")
+                          }
+                          className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Play className="h-3 w-3" />
+                          {isPaused ? "Resume" : "Start"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => enterFocusMode(subjectTimer.timer_key)}
+                        className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        title="Focus Mode"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Today's Checklist + Daily Notes */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-2">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Today&apos;s Checklist
+            </h2>
+            <span className="text-xs text-[var(--text-muted)]">
+              {dayData.completed_tasks_count} of {dayData.tasks.length} completed
+            </span>
+          </div>
+
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {dayData.tasks.map((task) => {
+              const done = task.status === "completed";
+              const subjName =
+                dayData.subjects.find((s) => s.key === task.subject_key)?.short_name ||
+                task.subject_key;
+              return (
+                <div
+                  key={task.id}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateTask(task.id, { status: done ? "pending" : "completed" })
+                    }
+                    className="flex items-center gap-3 text-left"
+                  >
+                    {done ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    ) : (
+                      <Circle className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                    )}
+                    <span
+                      className={`text-sm ${
+                        done
+                          ? "line-through text-[var(--text-muted)]"
+                          : "text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {task.title}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(SUBJECT_TO_PAGE[task.subject_key])}
+                    className="shrink-0 rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    {subjName}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Daily Log Notes
+              </h2>
+              {notesSavedAt && (
+                <span className="text-[11px] font-medium text-emerald-500">
+                  {notesSavedAt}
+                </span>
+              )}
+            </div>
+            <textarea
+              value={dayNotes}
+              onChange={(e) => setDayNotes(e.target.value)}
+              rows={6}
+              placeholder="Write brief reflections, blockers, or notes for today..."
+              className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            disabled={notesSaving}
+            onClick={handleSaveNotes}
+            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-60"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {notesSaving ? "Saving..." : "Save Day Notes"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

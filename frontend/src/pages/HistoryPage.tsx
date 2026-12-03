@@ -1,0 +1,272 @@
+import React, { useEffect, useState } from "react";
+import { CheckCircle2, Circle, ExternalLink, History as HistoryIcon } from "lucide-react";
+import { api } from "../api";
+import type { DayPayload, HistoryDaySummary } from "../types";
+import { formatDisplayDate, formatDurationShort, formatMinutesAsHours, formatWeekday } from "../utils/time";
+
+const SUBJECT_NAMES: Record<string, string> = {
+  dsa: "DSA",
+  deep_learning: "Deep Learning",
+  advanced_ml: "Advanced ML",
+  sql: "SQL",
+  english: "English Speaking",
+};
+
+export const HistoryPage: React.FC = () => {
+  const [days, setDays] = useState<HistoryDaySummary[]>([]);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [detail, setDetail] = useState<DayPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const res = await api.getHistory();
+        setDays(res.days);
+        if (res.days.length > 0) {
+          setSelectedDate(res.days[0].date);
+        }
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedDate) return;
+    const loadDetail = async () => {
+      setDetailLoading(true);
+      try {
+        const res = await api.getDay(selectedDate);
+        setDetail(res);
+      } finally {
+        setDetailLoading(false);
+      }
+    };
+    loadDetail();
+  }, [selectedDate]);
+
+  return (
+    <div className="space-y-6">
+      <div className="border-b border-[var(--border-subtle)] pb-4">
+        <h1 className="text-xl font-semibold text-[var(--text-primary)]">History</h1>
+        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+          Complete immutable daily records preserved across days. Click any date to inspect it.
+        </p>
+      </div>
+
+      {loading ? (
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
+          Loading history...
+        </div>
+      ) : days.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center">
+          <HistoryIcon className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
+          <div className="mt-2 text-sm font-medium text-[var(--text-primary)]">
+            No history recorded yet
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {/* Date list */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)] lg:col-span-1 self-start">
+            {days.map((d) => {
+              const active = selectedDate === d.date;
+              return (
+                <button
+                  key={d.date}
+                  type="button"
+                  onClick={() => setSelectedDate(d.date)}
+                  className={`flex w-full items-center justify-between px-4 py-3 text-left transition ${
+                    active
+                      ? "bg-[var(--bg-subtle)] shadow-[inset_2px_0_0_0_#6366f1]"
+                      : "hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      {formatDisplayDate(d.date)}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      {formatWeekday(d.date)} · {d.completed_tasks}/
+                      {d.completed_tasks + d.pending_tasks} tasks
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                      {formatDurationShort(d.total_seconds)}
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      {d.dsa_completed} DSA Qs
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Detail panel */}
+          <div className="lg:col-span-2">
+            {detailLoading || !detail ? (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
+                Loading day details...
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs text-[var(--text-muted)]">
+                        {formatWeekday(detail.date)}
+                      </div>
+                      <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+                        {formatDisplayDate(detail.date)}
+                      </h2>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-mono-tabular text-lg font-semibold text-[var(--text-primary)]">
+                        {formatDurationShort(detail.studied_seconds)}
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)]">
+                        Target: {formatMinutesAsHours(detail.daily_target_minutes)} (
+                        {detail.progress_percent}%)
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {Object.entries(SUBJECT_NAMES).map(([skey, label]) => (
+                      <div
+                        key={skey}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-2.5"
+                      >
+                        <div className="text-[10px] text-[var(--text-muted)]">{label}</div>
+                        <div className="mt-0.5 font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                          {formatDurationShort(detail.subject_seconds[skey] || 0)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-4 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-secondary)]">
+                    <span>
+                      Revision Topic:{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {detail.revision_topic || "—"}
+                      </strong>
+                    </span>
+                    <span>
+                      Completed Tasks:{" "}
+                      <strong className="text-emerald-500">
+                        {detail.completed_tasks_count}
+                      </strong>
+                    </span>
+                    <span>
+                      Pending Tasks:{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {detail.pending_tasks_count}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Tasks & DSA Questions for that date */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Tasks &amp; Questions
+                  </h3>
+                  <div className="divide-y divide-[var(--border-subtle)]">
+                    {detail.tasks.map((task) => (
+                      <div key={task.id} className="py-2.5 first:pt-0 last:pb-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            {task.status === "completed" ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                            ) : (
+                              <Circle className="h-4 w-4 text-[var(--text-muted)]" />
+                            )}
+                            <span className="text-xs font-medium text-[var(--text-primary)]">
+                              {task.title}
+                            </span>
+                            {task.dsa_details?.question_name && (
+                              <span className="text-xs text-indigo-500">
+                                — {task.dsa_details.question_name}
+                              </span>
+                            )}
+                            {task.dsa_details?.difficulty && (
+                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                                {task.dsa_details.difficulty}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                            {task.dsa_details?.topic && (
+                              <span>{task.dsa_details.topic}</span>
+                            )}
+                            {task.dsa_details?.leetcode_url && (
+                              <a
+                                href={task.dsa_details.leetcode_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 text-indigo-500 hover:underline"
+                              >
+                                Link <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+
+                        {(task.notes || task.dsa_details?.notes) && (
+                          <div className="mt-1 pl-6 text-[11px] text-[var(--text-muted)]">
+                            Notes: {task.dsa_details?.notes || task.notes}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Backlog created from that day */}
+                {detail.backlog_created_from_day.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Backlog Created From This Day
+                    </h3>
+                    <div className="space-y-1.5">
+                      {detail.backlog_created_from_day.map((b) => (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between text-xs text-[var(--text-secondary)]"
+                        >
+                          <span>
+                            [{b.subject_name}] {b.task_title}
+                          </span>
+                          <span className="capitalize text-[11px] text-[var(--text-muted)]">
+                            {b.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Day Notes */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    Notes
+                  </h3>
+                  <p className="mt-2 whitespace-pre-wrap text-xs text-[var(--text-secondary)]">
+                    {detail.notes || "No notes recorded for this date."}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

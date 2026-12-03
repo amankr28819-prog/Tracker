@@ -1,0 +1,134 @@
+import type {
+  AnalyticsPayload,
+  BacklogItem,
+  DailyTask,
+  DayPayload,
+  DlCourseEntry,
+  DlCourseResponse,
+  DsaDetails,
+  HistoryDaySummary,
+  SettingsPayload,
+  TimerConflictResponse,
+  TimerSuccessResponse,
+} from "./types";
+
+const API_BASE = "/api";
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(options?.headers || {}),
+    },
+    ...options,
+  });
+
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.detail) {
+        message = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      }
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(message);
+  }
+
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getToday: () => request<DayPayload>("/day/today"),
+  ensureDay: () => request<DayPayload>("/day/ensure", { method: "POST" }),
+  getDay: (dateStr: string) => request<DayPayload>(`/day/${dateStr}`),
+  updateDayNotes: (dateStr: string, notes: string) =>
+    request<DayPayload>(`/day/${dateStr}/notes`, {
+      method: "PUT",
+      body: JSON.stringify({ notes }),
+    }),
+  regenerateRevisionTopic: (dateStr: string) =>
+    request<{ date: string; revision_topic: string }>(
+      `/day/${dateStr}/revision-topic/regenerate`,
+      { method: "POST" }
+    ),
+
+  updateTask: (
+    taskId: number,
+    payload: { status?: "pending" | "completed"; notes?: string }
+  ) =>
+    request<DailyTask>(`/tasks/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  updateDsaQuestion: (
+    taskId: number,
+    payload: Partial<Omit<DsaDetails, "id" | "task_id" | "date" | "is_revision">>
+  ) =>
+    request<DsaDetails>(`/dsa/questions/${taskId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  timerAction: (
+    timerKey: string,
+    action: "start" | "pause" | "resume" | "stop" | "reset",
+    body?: { force_switch?: boolean; discard_current?: boolean; complete_task?: boolean }
+  ) =>
+    request<TimerConflictResponse | TimerSuccessResponse>(
+      `/timers/${timerKey}/${action}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body || {}),
+      }
+    ),
+
+  getBacklog: (status: "all" | "pending" | "completed" | "skipped" = "all") =>
+    request<{ items: BacklogItem[] }>(`/backlog?status=${status}`),
+
+  resolveBacklog: (
+    itemId: number,
+    action: "complete" | "skip" | "reopen",
+    notes?: string
+  ) =>
+    request<BacklogItem>(`/backlog/${itemId}/${action}`, {
+      method: "POST",
+      body: JSON.stringify(notes !== undefined ? { notes } : {}),
+    }),
+
+  getDlVideos: () => request<DlCourseResponse>("/deep-learning/videos"),
+  addDlVideo: (payload: {
+    video_number: number;
+    video_title: string;
+    completion_date?: string;
+    notes?: string;
+  }) =>
+    request<DlCourseEntry>("/deep-learning/videos", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteDlVideo: (entryId: number) =>
+    request<{ deleted: boolean }>(`/deep-learning/videos/${entryId}`, {
+      method: "DELETE",
+    }),
+
+  getAnalytics: () => request<AnalyticsPayload>("/analytics"),
+  getHistory: () => request<{ days: HistoryDaySummary[] }>("/history"),
+
+  getSettings: () => request<SettingsPayload>("/settings"),
+  updateSettings: (payload: Record<string, unknown>) =>
+    request<SettingsPayload>("/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  resetAllData: (confirmation: string) =>
+    request<{ reset: boolean }>("/reset", {
+      method: "POST",
+      body: JSON.stringify({ confirmation }),
+    }),
+
+  exportUrl: (format: "csv" | "json") => `${API_BASE}/export?format=${format}`,
+};

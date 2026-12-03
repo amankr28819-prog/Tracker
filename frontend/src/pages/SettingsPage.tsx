@@ -1,0 +1,535 @@
+import React, { useEffect, useState } from "react";
+import { Download, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { api } from "../api";
+import { useStudy } from "../context/StudyContext";
+import type { SubjectConfig, ThemeMode } from "../types";
+
+const DEFAULT_REVISION_TOPICS = [
+  "Arrays",
+  "Strings",
+  "Binary Search",
+  "Sorting",
+  "Recursion",
+  "Linked Lists",
+  "Stack",
+  "Queue",
+  "Trees",
+  "Binary Search Trees",
+  "Graphs",
+  "Dynamic Programming",
+  "Greedy",
+  "Heaps",
+  "Hashing",
+  "Sliding Window",
+  "Two Pointers",
+  "Backtracking",
+];
+
+export const SettingsPage: React.FC = () => {
+  const { settings, refreshAll } = useStudy();
+
+  const [userName, setUserName] = useState("Aman");
+  const [semesterDate, setSemesterDate] = useState("");
+  const [autoSyncTarget, setAutoSyncTarget] = useState(true);
+  const [dailyTargetMin, setDailyTargetMin] = useState(360);
+  const [streakMin, setStreakMin] = useState(60);
+  const [theme, setTheme] = useState<ThemeMode>("dark");
+  const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [reminderTime, setReminderTime] = useState("20:00");
+  const [sqlAutoDisable, setSqlAutoDisable] = useState(true);
+  const [subjects, setSubjects] = useState<SubjectConfig[]>([]);
+  const [topics, setTopics] = useState<string[]>([]);
+  const [newTopic, setNewTopic] = useState("");
+
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [showResetBox, setShowResetBox] = useState(false);
+  const [resetConfirmInput, setResetConfirmInput] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  useEffect(() => {
+    if (!settings) return;
+    setUserName(settings.user_name);
+    setSemesterDate(settings.semester_start_date || "");
+    setAutoSyncTarget(settings.auto_sync_daily_target);
+    setDailyTargetMin(settings.daily_target_minutes);
+    setStreakMin(settings.streak_min_minutes);
+    setTheme(settings.theme);
+    setReminderEnabled(settings.daily_reminder_enabled);
+    setReminderTime(settings.daily_reminder_time);
+    setSqlAutoDisable(settings.sql_auto_disable_after_10_days);
+    setSubjects(settings.subjects);
+    setTopics(settings.revision_topics);
+  }, [settings]);
+
+  const handleSubjectChange = (
+    key: string,
+    patch: Partial<Pick<SubjectConfig, "enabled" | "daily_target_minutes">>
+  ) => {
+    setSubjects((prev) =>
+      prev.map((s) => (s.key === key ? { ...s, ...patch } : s))
+    );
+  };
+
+  const handleAddTopic = () => {
+    const trimmed = newTopic.trim();
+    if (!trimmed) return;
+    if (topics.some((t) => t.toLowerCase() === trimmed.toLowerCase())) {
+      setNewTopic("");
+      return;
+    }
+    setTopics((prev) => [...prev, trimmed]);
+    setNewTopic("");
+  };
+
+  const handleRemoveTopic = (topic: string) => {
+    if (topics.length <= 1) return;
+    setTopics((prev) => prev.filter((t) => t !== topic));
+  };
+
+  const handleEnableReminder = async (checked: boolean) => {
+    setReminderEnabled(checked);
+    if (checked && "Notification" in window && Notification.permission === "default") {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        // ignore permission failure
+      }
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const subjectMap: Record<string, { daily_target_minutes: number; enabled: boolean }> = {};
+      for (const s of subjects) {
+        subjectMap[s.key] = {
+          daily_target_minutes: Number(s.daily_target_minutes) || 0,
+          enabled: s.enabled,
+        };
+      }
+
+      await api.updateSettings({
+        user_name: userName.trim() || "Aman",
+        semester_start_date: semesterDate || null,
+        clear_semester_start_date: !semesterDate,
+        auto_sync_daily_target: autoSyncTarget,
+        daily_target_minutes: Number(dailyTargetMin) || 360,
+        streak_min_minutes: Number(streakMin) || 60,
+        theme,
+        daily_reminder_enabled: reminderEnabled,
+        daily_reminder_time: reminderTime,
+        sql_auto_disable_after_10_days: sqlAutoDisable,
+        subjects: subjectMap,
+        revision_topics: topics,
+      });
+
+      await refreshAll();
+      setStatusMsg("Settings saved successfully.");
+      setTimeout(() => setStatusMsg(null), 2500);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save settings");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetAll = async () => {
+    if (resetConfirmInput.trim() !== "RESET") {
+      setErrorMsg("Type RESET in capital letters to confirm data reset.");
+      return;
+    }
+    setResetting(true);
+    setErrorMsg(null);
+    try {
+      await api.resetAllData("RESET");
+      setShowResetBox(false);
+      setResetConfirmInput("");
+      await refreshAll();
+      setStatusMsg("All study data has been reset to defaults.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to reset data");
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  if (!settings) return null;
+
+  const computedSum = subjects
+    .filter((s) => s.enabled)
+    .reduce((sum, s) => sum + (Number(s.daily_target_minutes) || 0), 0);
+
+  return (
+    <form onSubmit={handleSave} className="space-y-6 max-w-4xl">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
+        <div>
+          <h1 className="text-xl font-semibold text-[var(--text-primary)]">Settings</h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Configure Semester 4 date, study targets, subjects, DSA revision topics, and data exports.
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-60"
+        >
+          <Save className="h-3.5 w-3.5" />
+          {saving ? "Saving..." : "Save Settings"}
+        </button>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-500">
+          {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-500">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* General & Semester Countdown */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+          General &amp; Semester Countdown
+        </h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              Your Name (Greeting)
+            </label>
+            <input
+              type="text"
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              4th Semester Starting Date
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="date"
+                value={semesterDate}
+                onChange={(e) => setSemesterDate(e.target.value)}
+                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+              />
+              {semesterDate && (
+                <button
+                  type="button"
+                  onClick={() => setSemesterDate("")}
+                  className="rounded-lg border border-[var(--border-subtle)] px-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              Appearance
+            </label>
+            <select
+              value={theme}
+              onChange={(e) => setTheme(e.target.value as ThemeMode)}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-indigo-500 focus:outline-none"
+            >
+              <option value="dark">Dark Mode</option>
+              <option value="light">Light Mode</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+              Timezone
+            </label>
+            <input
+              type="text"
+              value={settings.timezone}
+              disabled
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-muted)]"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Targets & Subjects */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Daily Study Targets &amp; Subjects
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Default schedule totals 360 minutes (6 hours) with SQL active.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+            <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSyncTarget}
+                onChange={(e) => setAutoSyncTarget(e.target.checked)}
+                className="rounded border-[var(--border-strong)]"
+              />
+              Auto-calculate daily target from enabled subjects ({computedSum}m)
+            </label>
+            {!autoSyncTarget && (
+              <div className="mt-2.5">
+                <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                  Custom Daily Target (minutes)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  max={1440}
+                  value={dailyTargetMin}
+                  onChange={(e) => setDailyTargetMin(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+            <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+              Minimum Daily Minutes for Study Streak
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={720}
+              value={streakMin}
+              onChange={(e) => setStreakMin(Number(e.target.value))}
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+
+        <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
+          {subjects.map((subj) => (
+            <div
+              key={subj.key}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+            >
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={subj.enabled}
+                  onChange={(e) =>
+                    handleSubjectChange(subj.key, { enabled: e.target.checked })
+                  }
+                />
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  {subj.name}
+                </span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[var(--text-muted)]">Target (min):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={720}
+                  value={subj.daily_target_minutes}
+                  onChange={(e) =>
+                    handleSubjectChange(subj.key, {
+                      daily_target_minutes: Number(e.target.value),
+                    })
+                  }
+                  className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-mono-tabular text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={sqlAutoDisable}
+            onChange={(e) => setSqlAutoDisable(e.target.checked)}
+          />
+          Automatically stop making SQL a compulsory daily task after the first 10 days
+        </label>
+      </section>
+
+      {/* DSA Revision Topic List */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              DSA Random Revision Topics
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              One random topic per day is picked from this list.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTopics(DEFAULT_REVISION_TOPICS)}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Restore Defaults
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {topics.map((topic) => (
+            <span
+              key={topic}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+            >
+              {topic}
+              {topics.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleRemoveTopic(topic)}
+                  className="text-[var(--text-muted)] hover:text-red-500"
+                  aria-label={`Remove ${topic}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={newTopic}
+            onChange={(e) => setNewTopic(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAddTopic();
+              }
+            }}
+            placeholder="Add a DSA topic (e.g. Tries, Bit Manipulation)"
+            className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleAddTopic}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Topic
+          </button>
+        </div>
+      </section>
+
+      {/* Daily Reminder */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">Daily Reminder</h2>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={reminderEnabled}
+              onChange={(e) => handleEnableReminder(e.target.checked)}
+            />
+            Enable daily study reminder
+          </label>
+          <input
+            type="time"
+            value={reminderTime}
+            disabled={!reminderEnabled}
+            onChange={(e) => setReminderTime(e.target.value)}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] disabled:opacity-50"
+          />
+        </div>
+      </section>
+
+      {/* Export & Reset */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+          Data Export &amp; Safety
+        </h2>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href={api.exportUrl("csv")}
+            download="tracker_study_history.csv"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Study History (CSV)
+          </a>
+
+          <a
+            href={api.exportUrl("json")}
+            download="tracker_study_history.json"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Full Backup (JSON)
+          </a>
+        </div>
+
+        <div className="border-t border-[var(--border-subtle)] pt-4">
+          {!showResetBox ? (
+            <button
+              type="button"
+              onClick={() => setShowResetBox(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-500 transition hover:bg-red-500/20"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Reset All Study Data
+            </button>
+          ) : (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-4 space-y-3">
+              <div className="text-xs font-medium text-red-500">
+                This permanently deletes all tasks, timers, study sessions, backlog, and history.
+                Type <code>RESET</code> to confirm.
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={resetConfirmInput}
+                  onChange={(e) => setResetConfirmInput(e.target.value)}
+                  placeholder="Type RESET"
+                  className="rounded-lg border border-red-500/30 bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={handleResetAll}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-60"
+                >
+                  {resetting ? "Resetting..." : "Confirm Permanent Reset"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowResetBox(false);
+                    setResetConfirmInput("");
+                  }}
+                  className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </form>
+  );
+};
