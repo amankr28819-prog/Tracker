@@ -159,3 +159,31 @@ class DayNotesUpdate(BaseModel):
 
 class ResetDataRequest(BaseModel):
     confirmation: str
+
+
+class ManualStudyEntryIn(BaseModel):
+    subject_key: Literal["dsa", "deep_learning", "advanced_ml", "sql", "english", "other"]
+    duration_minutes: int = Field(..., ge=1, le=1440)
+    study_date: Optional[str] = None
+    description: str = ""
+    notes: str = ""
+
+
+class ManualStudyEntryUpdate(BaseModel):
+    subject_key: Optional[Literal["dsa", "deep_learning", "advanced_ml", "sql", "english", "other"]] = None
+    duration_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+    study_date: Optional[str] = None
+    description: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ManualStudyEntryOut(BaseModel):
+    id: int
+    study_date: str
+    subject_key: str
+    subject_name: str
+    duration_minutes: int
+    description: str
+    notes: str
+    created_at: str
+    updated_at: str

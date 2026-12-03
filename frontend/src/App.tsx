@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Bell, Menu, RefreshCw, X } from "lucide-react";
+import { Bell, Menu, Moon, RefreshCw, Sun, X } from "lucide-react";
 import { StudyProvider, useStudy } from "./context/StudyContext";
 import { Sidebar, type NavPage } from "./components/Sidebar";
 import { FocusModeOverlay } from "./components/FocusModeOverlay";
@@ -12,16 +12,35 @@ import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
+const PAGE_TITLES: Record<NavPage, string> = {
+  dashboard: "Dashboard",
+  dsa: "DSA Tracker",
+  deep_learning: "Deep Learning",
+  advanced_ml: "Advanced ML",
+  sql: "SQL Tracker",
+  english: "English Speaking",
+  backlog: "Backlog",
+  analytics: "Analytics",
+  history: "History",
+  settings: "Settings",
+};
+
 const AppShell: React.FC = () => {
-  const { loading, error, refreshAll, reminderBanner, dismissReminder } = useStudy();
+  const { loading, error, refreshAll, reminderBanner, dismissReminder, settings, toggleTheme } =
+    useStudy();
   const [activePage, setActivePage] = useState<NavPage>("dashboard");
   const [mobileOpen, setMobileOpen] = useState(false);
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-app)]">
-        <div className="text-center space-y-2">
-          <div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+        <div className="text-center space-y-3">
+          <img
+            src="/logo.png"
+            alt="Tracker Logo"
+            className="mx-auto h-14 w-auto rounded-lg bg-white/95 p-1 object-contain shadow-sm"
+          />
+          <div className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
           <p className="text-xs text-[var(--text-muted)]">Loading your study logbook...</p>
         </div>
       </div>
@@ -32,6 +51,11 @@ const AppShell: React.FC = () => {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-app)] p-4">
         <div className="max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center space-y-3">
+          <img
+            src="/logo.png"
+            alt="Tracker Logo"
+            className="mx-auto h-12 w-auto rounded-lg bg-white/95 p-1 object-contain"
+          />
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">
             Unable to connect to Tracker backend
           </h2>
@@ -49,6 +73,9 @@ const AppShell: React.FC = () => {
     );
   }
 
+  const isLight = settings?.theme === "light";
+  const displayName = settings?.user_name || "Aman";
+
   return (
     <div className="flex min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)]">
       <Sidebar
@@ -59,18 +86,59 @@ const AppShell: React.FC = () => {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile header */}
-        <header className="flex h-13 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileOpen(true)}
-            className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-            aria-label="Open menu"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
-          <span className="text-sm font-semibold text-[var(--text-primary)]">Tracker</span>
-          <div className="w-8" />
+        {/* Persistent Top Header across all pages (Desktop & Mobile) */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 backdrop-blur-sm sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <img
+              src="/logo.png"
+              alt="Tracker Logo"
+              className="h-7 w-auto rounded bg-white/95 p-0.5 object-contain lg:hidden"
+            />
+            <span className="text-xs font-medium text-[var(--text-muted)]">
+              {PAGE_TITLES[activePage]}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {/* Visible Dark / Light Mode Toggle directly in header */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              title={isLight ? "Switch to Dark Mode" : "Switch to Light Mode"}
+              aria-label="Toggle dark and light theme"
+            >
+              {isLight ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-500" />
+                  <span className="hidden sm:inline">Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-indigo-400" />
+                  <span className="hidden sm:inline">Dark</span>
+                </>
+              )}
+            </button>
+
+            {/* User Name Branding in top-right */}
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1">
+              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[11px] font-semibold text-white">
+                {displayName.charAt(0).toUpperCase()}
+              </span>
+              <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
+                {displayName}
+              </span>
+            </div>
+          </div>
         </header>
 
         {reminderBanner && (

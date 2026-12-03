@@ -2,7 +2,6 @@ import React from "react";
 import {
   Archive,
   BarChart3,
-  BookOpen,
   Brain,
   Code2,
   Cpu,
@@ -11,11 +10,9 @@ import {
   LayoutDashboard,
   Maximize2,
   MessageSquare,
-  Moon,
   Pause,
   Play,
   Settings,
-  Sun,
   X,
 } from "lucide-react";
 import { useStudy } from "../context/StudyContext";
@@ -46,7 +43,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   mobileOpen,
   onCloseMobile,
 }) => {
-  const { dayData, settings, toggleTheme, nowMs, timerAction, enterFocusMode } = useStudy();
+  const { dayData, nowMs, timerAction, enterFocusMode } = useStudy();
 
   const activeOrPausedTimer =
     dayData?.timers.find((t) => t.status === "running") ||
@@ -126,12 +123,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const content = (
     <div className="flex h-full flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-      {/* Header */}
+      {/* Brand Header with Custom Logo */}
       <div className="flex h-14 items-center justify-between border-b border-[var(--border-subtle)] px-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white">
-            <BookOpen className="h-3.5 w-3.5" />
-          </div>
+        <button
+          type="button"
+          onClick={() => handleNav("dashboard")}
+          className="flex items-center gap-2.5 text-left"
+        >
+          <img
+            src="/logo.png"
+            alt="Tracker Logo"
+            className="h-9 w-auto rounded-md bg-white/95 p-0.5 object-contain"
+          />
           <div>
             <div className="text-sm font-semibold leading-none text-[var(--text-primary)]">
               Tracker
@@ -140,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               Sem 4 Study Log
             </div>
           </div>
-        </div>
+        </button>
         <button
           type="button"
           onClick={onCloseMobile}
@@ -207,7 +210,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : "bg-amber-500"
                 }`}
               />
-              {activeOrPausedTimer.status === "running" ? "Active Timer" : "Paused Timer"}
+              {activeOrPausedTimer.status === "running" ? "Active Stopwatch" : "Paused Stopwatch"}
             </span>
             <button
               type="button"
@@ -247,34 +250,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
       )}
-
-      {/* Footer theme switch */}
-      <div className="border-t border-[var(--border-subtle)] p-3">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <span className="flex items-center gap-2">
-            {settings?.theme === "light" ? (
-              <Sun className="h-3.5 w-3.5 text-amber-500" />
-            ) : (
-              <Moon className="h-3.5 w-3.5 text-indigo-400" />
-            )}
-            {settings?.theme === "light" ? "Light Mode" : "Dark Mode"}
-          </span>
-          <span className="text-[11px] text-[var(--text-muted)]">Switch</span>
-        </button>
-      </div>
     </div>
   );
 
   return (
     <>
-      {/* Desktop fixed sidebar */}
       <aside className="hidden w-60 shrink-0 lg:block">{content}</aside>
 
-      {/* Mobile slide-over */}
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div className="fixed inset-0 bg-black/50" onClick={onCloseMobile} />

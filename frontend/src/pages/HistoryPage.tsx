@@ -2,7 +2,12 @@ import React, { useEffect, useState } from "react";
 import { CheckCircle2, Circle, ExternalLink, History as HistoryIcon } from "lucide-react";
 import { api } from "../api";
 import type { DayPayload, HistoryDaySummary } from "../types";
-import { formatDisplayDate, formatDurationShort, formatMinutesAsHours, formatWeekday } from "../utils/time";
+import {
+  formatDisplayDate,
+  formatDurationShort,
+  formatMinutesAsHours,
+  formatWeekday,
+} from "../utils/time";
 
 const SUBJECT_NAMES: Record<string, string> = {
   dsa: "DSA",
@@ -10,6 +15,7 @@ const SUBJECT_NAMES: Record<string, string> = {
   advanced_ml: "Advanced ML",
   sql: "SQL",
   english: "English Speaking",
+  other: "Other",
 };
 
 export const HistoryPage: React.FC = () => {
@@ -53,7 +59,7 @@ export const HistoryPage: React.FC = () => {
       <div className="border-b border-[var(--border-subtle)] pb-4">
         <h1 className="text-xl font-semibold text-[var(--text-primary)]">History</h1>
         <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Complete immutable daily records preserved across days. Click any date to inspect it.
+          Complete immutable daily records including checklist, stopwatch, and manual extra study entries.
         </p>
       </div>
 
@@ -99,7 +105,9 @@ export const HistoryPage: React.FC = () => {
                       {formatDurationShort(d.total_seconds)}
                     </div>
                     <div className="text-[10px] text-[var(--text-muted)]">
-                      {d.dsa_completed} DSA Qs
+                      {d.extra_seconds > 0
+                        ? `+${formatDurationShort(d.extra_seconds)} extra`
+                        : `${d.dsa_completed} DSA Qs`}
                     </div>
                   </div>
                 </button>
@@ -136,7 +144,31 @@ export const HistoryPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {/* Source Breakdown */}
+                  <div className="mt-3 flex flex-wrap gap-3 text-[11px] text-[var(--text-secondary)]">
+                    <span>
+                      Checklist:{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {formatDurationShort(detail.checklist_seconds)}
+                      </strong>
+                    </span>
+                    <span>·</span>
+                    <span>
+                      Stopwatch:{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {formatDurationShort(detail.stopwatch_seconds)}
+                      </strong>
+                    </span>
+                    <span>·</span>
+                    <span>
+                      Extra:{" "}
+                      <strong className="text-indigo-500">
+                        {formatDurationShort(detail.extra_seconds)}
+                      </strong>
+                    </span>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-6">
                     {Object.entries(SUBJECT_NAMES).map(([skey, label]) => (
                       <div
                         key={skey}
@@ -172,62 +204,98 @@ export const HistoryPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Tasks & DSA Questions for that date */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    Tasks &amp; Questions
-                  </h3>
-                  <div className="divide-y divide-[var(--border-subtle)]">
-                    {detail.tasks.map((task) => (
-                      <div key={task.id} className="py-2.5 first:pt-0 last:pb-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            {task.status === "completed" ? (
-                              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                            ) : (
-                              <Circle className="h-4 w-4 text-[var(--text-muted)]" />
-                            )}
-                            <span className="text-xs font-medium text-[var(--text-primary)]">
-                              {task.title}
+                {/* Extra Study Entries for that date */}
+                {detail.extra_entries.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Manual Extra Study Entries
+                    </h3>
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {detail.extra_entries.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
+                        >
+                          <div>
+                            <span className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
+                              {entry.subject_name}
+                            </span>{" "}
+                            <span className="font-medium text-[var(--text-primary)]">
+                              {entry.description || "Extra study"}
                             </span>
-                            {task.dsa_details?.question_name && (
-                              <span className="text-xs text-indigo-500">
-                                — {task.dsa_details.question_name}
-                              </span>
-                            )}
-                            {task.dsa_details?.difficulty && (
-                              <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                                {task.dsa_details.difficulty}
-                              </span>
+                            {entry.notes && (
+                              <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                {entry.notes}
+                              </div>
                             )}
                           </div>
-
-                          <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                            {task.dsa_details?.topic && (
-                              <span>{task.dsa_details.topic}</span>
-                            )}
-                            {task.dsa_details?.leetcode_url && (
-                              <a
-                                href={task.dsa_details.leetcode_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-0.5 text-indigo-500 hover:underline"
-                              >
-                                Link <ExternalLink className="h-3 w-3" />
-                              </a>
-                            )}
-                          </div>
+                          <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                            {formatMinutesAsHours(entry.duration_minutes)}
+                          </span>
                         </div>
-
-                        {(task.notes || task.dsa_details?.notes) && (
-                          <div className="mt-1 pl-6 text-[11px] text-[var(--text-muted)]">
-                            Notes: {task.dsa_details?.notes || task.notes}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {/* Tasks & DSA Questions for that date */}
+                {detail.tasks.length > 0 && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Tasks &amp; Questions
+                    </h3>
+                    <div className="divide-y divide-[var(--border-subtle)]">
+                      {detail.tasks.map((task) => (
+                        <div key={task.id} className="py-2.5 first:pt-0 last:pb-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              {task.status === "completed" ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                              ) : (
+                                <Circle className="h-4 w-4 text-[var(--text-muted)]" />
+                              )}
+                              <span className="text-xs font-medium text-[var(--text-primary)]">
+                                {task.title}
+                              </span>
+                              {task.dsa_details?.question_name && (
+                                <span className="text-xs text-indigo-500">
+                                  — {task.dsa_details.question_name}
+                                </span>
+                              )}
+                              {task.dsa_details?.difficulty && (
+                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                                  {task.dsa_details.difficulty}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                              {task.dsa_details?.topic && (
+                                <span>{task.dsa_details.topic}</span>
+                              )}
+                              {task.dsa_details?.leetcode_url && (
+                                <a
+                                  href={task.dsa_details.leetcode_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-indigo-500 hover:underline"
+                                >
+                                  Link <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          {(task.notes || task.dsa_details?.notes) && (
+                            <div className="mt-1 pl-6 text-[11px] text-[var(--text-muted)]">
+                              Notes: {task.dsa_details?.notes || task.notes}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Backlog created from that day */}
                 {detail.backlog_created_from_day.length > 0 && (

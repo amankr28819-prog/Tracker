@@ -266,7 +266,7 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
     segs = split_interval_by_local_date(s, e, "Asia/Kolkata")
     assert [(seg[0], seg[3]) for seg in segs] == [("2026-12-03", 600), ("2026-12-04", 900)]
 
-    # SQL stops after Day 10
+    # SQL MUST remain active every day until 8 January 2027, and stop starting 9 January 2027
     with db_session() as conn:
         ensure_day_initialized(conn, "2026-12-13")
         day11_keys = {
@@ -275,4 +275,84 @@ def test_14_to_23_revision_analytics_calendar_export_midnight_and_persistence(
                 "SELECT task_key FROM daily_tasks WHERE date = '2026-12-13'"
             ).fetchall()
         }
-        assert "sql_s1" not in day11_keys
+        assert "sql_s1" in day11_keys
+
+        ensure_day_initialized(conn, "2027-01-08")
+        jan8_keys = {
+            r["task_key"]
+            for r in conn.execute(
+                "SELECT task_key FROM daily_tasks WHERE date = '2027-01-08'"
+            ).fetchall()
+        }
+        assert "sql_s1" in jan8_keys
+
+        ensure_day_initialized(conn, "2027-01-09")
+        jan9_keys = {
+            r["task_key"]
+            for r in conn.execute(
+                "SELECT task_key FROM daily_tasks WHERE date = '2027-01-09'"
+            ).fetchall()
+        }
+        assert "sql_s1" not in jan9_keys
+
+
+def test_manual_extra_study_accounting_exceed_100pct_and_analytics_filters(client: TestClient):
+    # Complete all today's tasks (340m with 25m*4 + 25m + 90m + 45m + 45m + 30m = 335m)
+    day = client.get("/api/day/today").json()
+    for t in day["tasks"]:
+        assert client.patch(f"/api/tasks/{t['id']}", json={"status": "completed"}).status_code == 200
+
+    # Add 60 minutes extra DSA study for today
+    extra = client.post(
+        "/api/extra-study",
+        json={
+            "subject_key": "dsa",
+            "duration_minutes": 60,
+            "description": "Additional LeetCode practice",
+            "notes": "Graph hard problems",
+        },
+    )
+    assert extra.status_code == 200
+    extra_id = extra.json()["id"]
+
+    day_after = client.get("/api/day/today").json()
+    assert day_after["checklist_seconds"] == 335 * 60
+    assert day_after["extra_seconds"] == 3600
+    assert day_after["studied_seconds"] == (335 + 60) * 60
+    # Exceeding 360m (6h) daily target -> >100%
+    assert day_after["progress_percent"] > 100.0
+
+    # Add extra study for a previous date (2026-12-01) -> must NOT affect today's total!
+    past_extra = client.post(
+        "/api/extra-study",
+        json={
+            "subject_key": "other",
+            "duration_minutes": 45,
+            "study_date": "2026-12-01",
+            "description": "Pre-break review",
+        },
+    )
+    assert past_extra.status_code == 200
+    assert client.get("/api/day/today").json()["studied_seconds"] == (335 + 60) * 60
+    assert client.get("/api/day/2026-12-01").json()["studied_seconds"] == 45 * 60
+
+    # Edit today's extra entry to 90 minutes, then verify analytics filters
+    upd = client.put(f"/api/extra-study/{extra_id}", json={"duration_minutes": 90})
+    assert upd.status_code == 200
+    assert client.get("/api/day/today").json()["extra_seconds"] == 5400
+
+    for rng in ("today", "7d", "30d", "all"):
+        a = client.get(f"/api/analytics?range_type={rng}")
+        assert a.status_code == 200
+        payload = a.json()
+        assert payload["filter"]["has_data"] is True
+        assert payload["target_completion"]["completion_percent"] > 100.0
+
+    custom_empty = client.get(
+        "/api/analytics?range_type=custom&start_date=2025-01-01&end_date=2025-01-05"
+    ).json()
+    assert custom_empty["filter"]["has_data"] is False
+
+    # Delete today's extra entry and verify reversal
+    assert client.delete(f"/api/extra-study/{extra_id}").status_code == 200
+    assert client.get("/api/day/today").json()["extra_seconds"] == 0

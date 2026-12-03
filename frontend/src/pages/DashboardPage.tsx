@@ -6,16 +6,22 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  Edit3,
   Flame,
   Maximize2,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Save,
+  Trash2,
 } from "lucide-react";
 import { api } from "../api";
 import { useStudy } from "../context/StudyContext";
 import type { NavPage } from "../components/Sidebar";
+import { ExtraStudyModal } from "../components/ExtraStudyModal";
+import { ConfirmModal } from "../components/ConfirmModal";
+import type { ManualStudyEntry } from "../types";
 import {
   formatDisplayDate,
   formatDurationShort,
@@ -51,6 +57,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     dayData,
     settings,
     nowMs,
+    liveChecklistSeconds,
+    liveStopwatchSeconds,
+    liveExtraSeconds,
     liveStudiedSeconds,
     liveLifetimeSeconds,
     liveRemainingSeconds,
@@ -65,6 +74,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [dayNotes, setDayNotes] = useState("");
   const [notesSaving, setNotesSaving] = useState(false);
   const [notesSavedAt, setNotesSavedAt] = useState<string | null>(null);
+
+  const [extraModalOpen, setExtraModalOpen] = useState(false);
+  const [editingExtra, setEditingExtra] = useState<ManualStudyEntry | null>(null);
+  const [deleteExtraTarget, setDeleteExtraTarget] = useState<ManualStudyEntry | null>(null);
 
   useEffect(() => {
     if (dayData) {
@@ -93,12 +106,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const visualPct = Math.min(100, liveProgressPercent);
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (liveProgressPercent / 100) * circumference;
+  const strokeDashoffset = circumference - (visualPct / 100) * circumference;
 
   const semDays = dayData.days_until_sem4;
   const semStarted = semDays !== null && semDays <= 0;
+  const exceededTarget = liveProgressPercent > 100;
 
   return (
     <div className="space-y-6">
@@ -121,6 +136,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Prominent + Add Extra Study Time Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setEditingExtra(null);
+              setExtraModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Extra Study Time
+          </button>
+
           {/* Lifetime Study Time Since Dec 3 */}
           <div className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
             <Clock className="h-4 w-4 text-indigo-500" />
@@ -230,7 +258,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                     cy="50"
                     r={radius}
                     fill="none"
-                    stroke="#6366f1"
+                    stroke={exceededTarget ? "#10b981" : "#6366f1"}
                     strokeWidth="7"
                     strokeLinecap="round"
                     strokeDasharray={circumference}
@@ -247,7 +275,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
               <div>
                 <div className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                  Today&apos;s Study Progress
+                  Total Actual Study Time Today
                 </div>
                 <div className="mt-1 font-mono-tabular text-2xl font-semibold text-[var(--text-primary)]">
                   {formatHMS(liveStudiedSeconds)}
@@ -300,14 +328,51 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="mt-5">
             <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div
-                className="h-full rounded-full bg-indigo-500 transition-all duration-500"
-                style={{ width: `${liveProgressPercent}%` }}
+                className={`h-full rounded-full transition-all duration-500 ${
+                  exceededTarget ? "bg-emerald-500" : "bg-indigo-500"
+                }`}
+                style={{ width: `${visualPct}%` }}
               />
             </div>
           </div>
+
+          {/* Transparent Study Time Formula Breakdown */}
+          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-[var(--border-subtle)] pt-3.5 sm:grid-cols-4">
+            <div className="rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
+              <div className="text-[10px] text-[var(--text-muted)]">Planned Target</div>
+              <div className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {formatMinutesAsHours(dayData.daily_target_minutes)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
+              <div className="text-[10px] text-[var(--text-muted)]">Checklist Time</div>
+              <div className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {formatDurationShort(liveChecklistSeconds)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
+              <div className="text-[10px] text-[var(--text-muted)]">Stopwatch Time</div>
+              <div className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {formatDurationShort(liveStopwatchSeconds)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--bg-subtle)] px-3 py-2">
+              <div className="text-[10px] text-[var(--text-muted)]">Extra Study Time</div>
+              <div className="font-mono-tabular text-xs font-semibold text-indigo-500">
+                {formatDurationShort(liveExtraSeconds)}
+              </div>
+            </div>
+          </div>
+
+          {exceededTarget && (
+            <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              Daily target exceeded ({liveProgressPercent.toFixed(1)}%) — you studied beyond your{" "}
+              {formatMinutesAsHours(dayData.daily_target_minutes)} goal today.
+            </div>
+          )}
         </div>
 
-        {/* Today's Random Revision Topic + Backlog Alert */}
+        {/* Today's Random Revision Topic + Quick Extra Study Card */}
         <div className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div>
             <div className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
@@ -321,27 +386,108 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-            <button
-              type="button"
-              onClick={() => onNavigate("dsa")}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-500 hover:text-indigo-400"
-            >
-              Open DSA Tracker
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-            {dayData.backlog_pending_count > 0 && (
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => onNavigate("backlog")}
-                className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                onClick={() => onNavigate("dsa")}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-500 hover:text-indigo-400"
               >
-                <Archive className="h-3 w-3" />
-                {dayData.backlog_pending_count} in Backlog
+                Open DSA Tracker
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
-            )}
+              {dayData.backlog_pending_count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("backlog")}
+                  className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                >
+                  <Archive className="h-3 w-3" />
+                  {dayData.backlog_pending_count} in Backlog
+                </button>
+              )}
+            </div>
           </div>
         </div>
+      </div>
+
+      {/* Extra Study Entries Logged Today */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Manual Extra Study Entries
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Additional study outside your checklist. Logged separately so it is never double counted.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingExtra(null);
+              setExtraModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Extra Study Time
+          </button>
+        </div>
+
+        {dayData.extra_entries.length === 0 ? (
+          <div className="mt-3 rounded-lg border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
+            No extra study entries logged for {formatDisplayDate(dayData.date)}. Use &ldquo;+ Add Extra Study Time&rdquo; to record additional hours for today or a previous date.
+          </div>
+        ) : (
+          <div className="mt-3 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+            {dayData.extra_entries.map((entry) => (
+              <div
+                key={entry.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-500">
+                      {entry.subject_name}
+                    </span>
+                    <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                      {formatMinutesAsHours(entry.duration_minutes)}
+                    </span>
+                    {entry.description && (
+                      <span className="text-[var(--text-primary)]">· {entry.description}</span>
+                    )}
+                  </div>
+                  {entry.notes && (
+                    <div className="text-[11px] text-[var(--text-muted)]">{entry.notes}</div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingExtra(entry);
+                      setExtraModalOpen(true);
+                    }}
+                    className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    title="Edit extra study entry"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteExtraTarget(entry)}
+                    className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-red-500"
+                    title="Delete extra study entry"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Subject Breakdown Cards */}
@@ -401,7 +547,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                         </span>
                         {subj.key === "sql" && (
                           <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                            Day {dayData.sql_progress.holiday_day_number}/10
+                            Daily until Jan 8
                           </span>
                         )}
                       </div>
@@ -590,6 +736,41 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           </button>
         </div>
       </div>
+
+      <ExtraStudyModal
+        open={extraModalOpen}
+        defaultDate={dayData.today}
+        editingEntry={editingExtra}
+        onClose={() => {
+          setExtraModalOpen(false);
+          setEditingExtra(null);
+        }}
+        onSaved={refreshDay}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteExtraTarget)}
+        title="Delete Extra Study Entry?"
+        variant="danger"
+        description={
+          deleteExtraTarget
+            ? `Delete "${deleteExtraTarget.subject_name} (${formatMinutesAsHours(
+                deleteExtraTarget.duration_minutes
+              )})" from ${formatDisplayDate(
+                deleteExtraTarget.study_date
+              )}? This will update that date's and lifetime totals.`
+            : ""
+        }
+        confirmLabel="Delete Entry"
+        onConfirm={async () => {
+          if (!deleteExtraTarget) return;
+          const id = deleteExtraTarget.id;
+          setDeleteExtraTarget(null);
+          await api.deleteExtraStudy(id);
+          await refreshDay();
+        }}
+        onCancel={() => setDeleteExtraTarget(null)}
+      />
     </div>
   );
 };

@@ -219,6 +219,17 @@ def init_db() -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS manual_study_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                study_date TEXT NOT NULL,
+                subject_key TEXT NOT NULL,
+                duration_minutes INTEGER NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
 
@@ -260,6 +271,7 @@ def init_db() -> None:
                 ON study_sessions(backlog_item_id) WHERE backlog_item_id IS NOT NULL AND source = 'quick';
             CREATE INDEX IF NOT EXISTS idx_backlog_status ON backlog_items(status);
             CREATE INDEX IF NOT EXISTS idx_dsa_questions_date ON dsa_questions(date);
+            CREATE INDEX IF NOT EXISTS idx_manual_study_date ON manual_study_entries(study_date);
             """
         )
 

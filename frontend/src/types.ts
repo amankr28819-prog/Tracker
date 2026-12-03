@@ -1,5 +1,13 @@
 export type ThemeMode = "dark" | "light";
 
+export type ExtraStudySubject =
+  | "dsa"
+  | "deep_learning"
+  | "advanced_ml"
+  | "sql"
+  | "english"
+  | "other";
+
 export interface SubjectConfig {
   key: string;
   name: string;
@@ -70,11 +78,24 @@ export interface BacklogItem {
   created_at: string;
 }
 
+export interface ManualStudyEntry {
+  id: number;
+  study_date: string;
+  subject_key: ExtraStudySubject;
+  subject_name: string;
+  duration_minutes: number;
+  description: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SqlProgress {
   completed_days: number;
   target_days: number;
   holiday_day_number: number;
   active_for_date: boolean;
+  until_date?: string;
 }
 
 export interface DayPayload {
@@ -84,9 +105,13 @@ export interface DayPayload {
   revision_topic: string | null;
   notes: string;
   daily_target_minutes: number;
+  checklist_seconds: number;
+  stopwatch_seconds: number;
+  extra_seconds: number;
   studied_seconds: number;
   remaining_seconds: number;
   progress_percent: number;
+  extra_entries: ManualStudyEntry[];
   lifetime_total_seconds: number;
   subject_seconds: Record<string, number>;
   completed_tasks_count: number;
@@ -139,10 +164,48 @@ export interface DlCourseResponse {
   entries: DlCourseEntry[];
 }
 
+export type AnalyticsRangeType = "today" | "7d" | "30d" | "all" | "custom";
+
 export interface AnalyticsPayload {
+  filter: {
+    range_type: AnalyticsRangeType;
+    start_date: string;
+    end_date: string;
+    total_seconds: number;
+    has_data: boolean;
+  };
+  daily_series: Array<{
+    date: string;
+    label: string;
+    total_seconds: number;
+    total_hours: number;
+    checklist_hours: number;
+    stopwatch_hours: number;
+    extra_hours: number;
+    target_hours: number;
+    completion_percent: number;
+    subjects: Record<string, number>;
+  }>;
+  subject_distribution: Array<{
+    key: string;
+    name: string;
+    seconds: number;
+    hours: number;
+    percentage: number;
+  }>;
+  target_completion: {
+    target_hours: number;
+    checklist_stopwatch_hours: number;
+    extra_hours: number;
+    total_actual_hours: number;
+    completion_percent: number;
+  };
   today: {
     date: string;
     studied_seconds: number;
+    checklist_seconds: number;
+    stopwatch_seconds: number;
+    extra_seconds: number;
     daily_target_minutes: number;
     subject_seconds: Record<string, number>;
     completed_tasks_count: number;
@@ -153,6 +216,9 @@ export interface AnalyticsPayload {
   lifetime: {
     start_date: string;
     total_seconds: number;
+    checklist_seconds: number;
+    stopwatch_seconds: number;
+    extra_seconds: number;
     daily_average_seconds: number;
     by_subject_seconds: Record<string, number>;
     completed_dsa_questions: number;
@@ -178,6 +244,8 @@ export interface AnalyticsPayload {
       label: string;
       total_seconds: number;
       hours: number;
+      target_hours: number;
+      extra_hours: number;
       subjects: Record<string, number>;
     }>;
   };
@@ -203,6 +271,7 @@ export interface AnalyticsPayload {
 export interface HistoryDaySummary {
   date: string;
   total_seconds: number;
+  extra_seconds: number;
   subject_seconds: Record<string, number>;
   daily_target_minutes: number;
   revision_topic: string | null;

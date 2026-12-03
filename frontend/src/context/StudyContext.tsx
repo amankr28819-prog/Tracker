@@ -37,6 +37,9 @@ interface StudyContextValue {
   loading: boolean;
   error: string | null;
   nowMs: number;
+  liveChecklistSeconds: number;
+  liveStopwatchSeconds: number;
+  liveExtraSeconds: number;
   liveStudiedSeconds: number;
   liveLifetimeSeconds: number;
   liveRemainingSeconds: number;
@@ -298,6 +301,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const {
+    liveChecklistSeconds,
+    liveStopwatchSeconds,
+    liveExtraSeconds,
     liveStudiedSeconds,
     liveLifetimeSeconds,
     liveSubjectSeconds,
@@ -306,6 +312,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   } = useMemo(() => {
     if (!dayData) {
       return {
+        liveChecklistSeconds: 0,
+        liveStopwatchSeconds: 0,
+        liveExtraSeconds: 0,
         liveStudiedSeconds: 0,
         liveLifetimeSeconds: 0,
         liveSubjectSeconds: {},
@@ -327,14 +336,19 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
 
+    const checklistSec = dayData.checklist_seconds;
+    const stopwatchSec = dayData.stopwatch_seconds + extraTotal;
+    const manualExtraSec = dayData.extra_seconds;
     const total = dayData.studied_seconds + extraTotal;
     const lifetime = dayData.lifetime_total_seconds + extraTotal;
     const targetSec = dayData.daily_target_minutes * 60;
     const remaining = Math.max(0, targetSec - total);
-    const pct =
-      targetSec > 0 ? Math.min(100, Number(((total / targetSec) * 100).toFixed(1))) : 0;
+    const pct = targetSec > 0 ? Number(((total / targetSec) * 100).toFixed(1)) : 0;
 
     return {
+      liveChecklistSeconds: checklistSec,
+      liveStopwatchSeconds: stopwatchSec,
+      liveExtraSeconds: manualExtraSec,
       liveStudiedSeconds: total,
       liveLifetimeSeconds: lifetime,
       liveSubjectSeconds: nextSubj,
@@ -351,6 +365,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         loading,
         error,
         nowMs,
+        liveChecklistSeconds,
+        liveStopwatchSeconds,
+        liveExtraSeconds,
         liveStudiedSeconds,
         liveLifetimeSeconds,
         liveRemainingSeconds,

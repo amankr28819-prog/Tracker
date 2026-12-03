@@ -2,7 +2,7 @@ import React from "react";
 import { Info } from "lucide-react";
 import { useStudy } from "../context/StudyContext";
 import { SessionChecklistCard } from "../components/SessionChecklistCard";
-import { formatDurationShort } from "../utils/time";
+import { formatDisplayDate, formatDurationShort } from "../utils/time";
 
 interface SimpleSubjectPageProps {
   subjectKey: "advanced_ml" | "sql" | "english";
@@ -27,7 +27,7 @@ const META: Record<
   },
   sql: {
     title: "SQL Tracker",
-    subtitle: "First 10 days of the holiday · 45 minutes daily.",
+    subtitle: "45 minutes every day until 8 January 2027 (Semester 4).",
     taskKey: "sql_s1",
     timerKey: "sql",
     completeLabel: "Complete Session",
@@ -76,12 +76,16 @@ export const SimpleSubjectPage: React.FC<SimpleSubjectPageProps> = ({ subjectKey
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                10-Day SQL Progress Counter
+                SQL Progress Until Semester 4 (
+                {dayData.sql_progress.until_date
+                  ? formatDisplayDate(dayData.sql_progress.until_date)
+                  : "8 January 2027"}
+                )
               </div>
               <div className="mt-1 text-sm font-semibold text-[var(--text-primary)]">
                 {dayData.sql_progress.completed_days} / {dayData.sql_progress.target_days} days completed{" "}
                 <span className="text-xs font-normal text-[var(--text-muted)]">
-                  (Holiday Day {dayData.sql_progress.holiday_day_number})
+                  (Break Day {dayData.sql_progress.holiday_day_number})
                 </span>
               </div>
             </div>
@@ -94,7 +98,7 @@ export const SimpleSubjectPage: React.FC<SimpleSubjectPageProps> = ({ subjectKey
                       100,
                       Math.round(
                         (dayData.sql_progress.completed_days /
-                          dayData.sql_progress.target_days) *
+                          Math.max(1, dayData.sql_progress.target_days)) *
                           100
                       )
                     )}%`,
@@ -108,8 +112,8 @@ export const SimpleSubjectPage: React.FC<SimpleSubjectPageProps> = ({ subjectKey
             <div className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--bg-subtle)] px-3 py-2 text-xs text-[var(--text-secondary)]">
               <Info className="h-4 w-4 shrink-0 text-indigo-500" />
               <span>
-                The initial 10-day SQL block is complete. SQL is no longer a compulsory daily
-                task, though you can still re-enable it anytime in Settings.
+                Semester 4 has begun, so SQL is no longer a compulsory daily task. You can
+                re-enable compulsory SQL anytime in Settings.
               </span>
             </div>
           )}
@@ -124,7 +128,7 @@ export const SimpleSubjectPage: React.FC<SimpleSubjectPageProps> = ({ subjectKey
         />
       ) : (
         <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--text-secondary)]">
-          This subject is currently disabled or outside its active schedule for today. You can
+          This subject is currently disabled or outside its scheduled period for today. You can
           enable it in Settings.
         </div>
       )}

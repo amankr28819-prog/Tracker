@@ -37,6 +37,16 @@ def get_subjects_map(conn: sqlite3.Connection) -> dict[str, sqlite3.Row]:
     return {row["key"]: row for row in rows}
 
 
+SUBJECT_DISPLAY_NAMES = {
+    "dsa": "DSA",
+    "deep_learning": "Deep Learning",
+    "advanced_ml": "Advanced ML",
+    "sql": "SQL",
+    "english": "English",
+    "other": "Other",
+}
+
+
 def is_sql_active_for_date(
     settings: sqlite3.Row,
     subjects: dict[str, sqlite3.Row],
@@ -47,10 +57,8 @@ def is_sql_active_for_date(
         return False
     if not bool(settings["sql_auto_disable_after_10_days"]):
         return True
-    start_d = date.fromisoformat(settings["start_date"] or DEFAULT_START_DATE)
-    target_d = date.fromisoformat(target_date_str)
-    day_index = (target_d - start_d).days + 1
-    return day_index <= 10
+    sem_date_str = settings["semester_start_date"] or "2027-01-08"
+    return target_date_str <= sem_date_str
 
 
 def compute_effective_daily_target(
@@ -479,37 +487,56 @@ def serialize_timers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return result
 
 
-def get_study_seconds_by_date_and_subject(
+def get_study_breakdown(
     conn: sqlite3.Connection,
     start_date_str: str | None = None,
     end_date_str: str | None = None,
     include_active_timers: bool = True,
     tz_name: str = "Asia/Kolkata",
-) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
-    """Return (by_date_seconds, by_date_subject_seconds)."""
-    query = "SELECT study_date, subject_key, SUM(duration_seconds) AS total_sec FROM study_sessions"
-    conditions = []
-    params: list[Any] = []
+) -> dict[str, Any]:
+    """Aggregate checklist, stopwatch, and manual extra study seconds by date and subject."""
+    total_by_date: dict[str, int] = {}
+    total_by_date_subj: dict[str, dict[str, int]] = {}
+    checklist_by_date: dict[str, int] = {}
+    stopwatch_by_date: dict[str, int] = {}
+    extra_by_date: dict[str, int] = {}
+    extra_by_date_subj: dict[str, dict[str, int]] = {}
+
+    def _add(date_map: dict[str, int], subj_map: dict[str, dict[str, int]] | None, d: str, s: str, sec: int) -> None:
+        if sec <= 0:
+            return
+        date_map[d] = date_map.get(d, 0) + sec
+        if subj_map is not None:
+            subj_map.setdefault(d, {})[s] = subj_map.get(d, {}).get(s, 0) + sec
+
+    # 1. Committed study_sessions (Quick Completion + Stopwatch)
+    sess_query = (
+        "SELECT study_date, subject_key, source, SUM(duration_seconds) AS total_sec FROM study_sessions"
+    )
+    sess_conds = []
+    sess_params: list[Any] = []
     if start_date_str:
-        conditions.append("study_date >= ?")
-        params.append(start_date_str)
+        sess_conds.append("study_date >= ?")
+        sess_params.append(start_date_str)
     if end_date_str:
-        conditions.append("study_date <= ?")
-        params.append(end_date_str)
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
-    query += " GROUP BY study_date, subject_key"
+        sess_conds.append("study_date <= ?")
+        sess_params.append(end_date_str)
+    if sess_conds:
+        sess_query += " WHERE " + " AND ".join(sess_conds)
+    sess_query += " GROUP BY study_date, subject_key, source"
 
-    by_date: dict[str, int] = {}
-    by_date_subj: dict[str, dict[str, int]] = {}
-
-    for row in conn.execute(query, params).fetchall():
+    for row in conn.execute(sess_query, sess_params).fetchall():
         d = row["study_date"]
         s = row["subject_key"]
+        src = row["source"]
         sec = int(row["total_sec"] or 0)
-        by_date[d] = by_date.get(d, 0) + sec
-        by_date_subj.setdefault(d, {})[s] = by_date_subj.get(d, {}).get(s, 0) + sec
+        _add(total_by_date, total_by_date_subj, d, s, sec)
+        if src == "quick":
+            _add(checklist_by_date, None, d, s, sec)
+        else:
+            _add(stopwatch_by_date, None, d, s, sec)
 
+    # 2. Active / paused stopwatches
     if include_active_timers:
         today_str = local_today_str(tz_name)
         now_utc = utc_now()
@@ -526,10 +553,150 @@ def get_study_seconds_by_date_and_subject(
             if end_date_str and d > end_date_str:
                 continue
             s = t["subject_key"]
-            by_date[d] = by_date.get(d, 0) + elapsed
-            by_date_subj.setdefault(d, {})[s] = by_date_subj.get(d, {}).get(s, 0) + elapsed
+            _add(total_by_date, total_by_date_subj, d, s, elapsed)
+            _add(stopwatch_by_date, None, d, s, elapsed)
 
-    return by_date, by_date_subj
+    # 3. Manual extra study entries
+    man_query = (
+        "SELECT study_date, subject_key, SUM(duration_minutes) * 60 AS total_sec FROM manual_study_entries"
+    )
+    man_conds = []
+    man_params: list[Any] = []
+    if start_date_str:
+        man_conds.append("study_date >= ?")
+        man_params.append(start_date_str)
+    if end_date_str:
+        man_conds.append("study_date <= ?")
+        man_params.append(end_date_str)
+    if man_conds:
+        man_query += " WHERE " + " AND ".join(man_conds)
+    man_query += " GROUP BY study_date, subject_key"
+
+    for row in conn.execute(man_query, man_params).fetchall():
+        d = row["study_date"]
+        s = row["subject_key"]
+        sec = int(row["total_sec"] or 0)
+        _add(total_by_date, total_by_date_subj, d, s, sec)
+        _add(extra_by_date, extra_by_date_subj, d, s, sec)
+
+    return {
+        "total_by_date": total_by_date,
+        "total_by_date_subj": total_by_date_subj,
+        "checklist_by_date": checklist_by_date,
+        "stopwatch_by_date": stopwatch_by_date,
+        "extra_by_date": extra_by_date,
+        "extra_by_date_subj": extra_by_date_subj,
+    }
+
+
+def get_study_seconds_by_date_and_subject(
+    conn: sqlite3.Connection,
+    start_date_str: str | None = None,
+    end_date_str: str | None = None,
+    include_active_timers: bool = True,
+    tz_name: str = "Asia/Kolkata",
+) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    """Return (by_date_seconds, by_date_subject_seconds) including manual extra entries."""
+    breakdown = get_study_breakdown(
+        conn,
+        start_date_str=start_date_str,
+        end_date_str=end_date_str,
+        include_active_timers=include_active_timers,
+        tz_name=tz_name,
+    )
+    return breakdown["total_by_date"], breakdown["total_by_date_subj"]
+
+
+def serialize_manual_entry(row: sqlite3.Row) -> dict[str, Any]:
+    skey = row["subject_key"]
+    return {
+        "id": int(row["id"]),
+        "study_date": row["study_date"],
+        "subject_key": skey,
+        "subject_name": SUBJECT_DISPLAY_NAMES.get(skey, skey),
+        "duration_minutes": int(row["duration_minutes"]),
+        "description": row["description"],
+        "notes": row["notes"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def list_manual_study_entries(
+    conn: sqlite3.Connection, date_str: str | None = None
+) -> list[dict[str, Any]]:
+    if date_str:
+        rows = conn.execute(
+            "SELECT * FROM manual_study_entries WHERE study_date = ? ORDER BY id DESC",
+            (date_str,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM manual_study_entries ORDER BY study_date DESC, id DESC"
+        ).fetchall()
+    return [serialize_manual_entry(r) for r in rows]
+
+
+def add_manual_study_entry(
+    conn: sqlite3.Connection,
+    subject_key: str,
+    duration_minutes: int,
+    study_date: str | None = None,
+    description: str = "",
+    notes: str = "",
+) -> dict[str, Any]:
+    settings = get_settings_row(conn)
+    tz_name = settings["timezone"] or "Asia/Kolkata"
+    effective_date = study_date or local_today_str(tz_name)
+    now_iso = utc_now_iso()
+    cur = conn.execute(
+        """
+        INSERT INTO manual_study_entries (
+            study_date, subject_key, duration_minutes, description, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (effective_date, subject_key, int(duration_minutes), description.strip(), notes.strip(), now_iso, now_iso),
+    )
+    row = conn.execute(
+        "SELECT * FROM manual_study_entries WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return serialize_manual_entry(row)
+
+
+def update_manual_study_entry(
+    conn: sqlite3.Connection,
+    entry_id: int,
+    updates: dict[str, Any],
+) -> dict[str, Any]:
+    existing = conn.execute(
+        "SELECT * FROM manual_study_entries WHERE id = ?", (entry_id,)
+    ).fetchone()
+    if not existing:
+        raise ValueError("Manual study entry not found")
+
+    cols = []
+    vals = []
+    for col in ("subject_key", "duration_minutes", "study_date", "description", "notes"):
+        if col in updates and updates[col] is not None:
+            val = updates[col].strip() if isinstance(updates[col], str) else updates[col]
+            cols.append(f"{col} = ?")
+            vals.append(val)
+
+    cols.append("updated_at = ?")
+    vals.append(utc_now_iso())
+    vals.append(entry_id)
+
+    conn.execute(f"UPDATE manual_study_entries SET {', '.join(cols)} WHERE id = ?", vals)
+    row = conn.execute(
+        "SELECT * FROM manual_study_entries WHERE id = ?", (entry_id,)
+    ).fetchone()
+    return serialize_manual_entry(row)
+
+
+def delete_manual_study_entry(conn: sqlite3.Connection, entry_id: int) -> None:
+    res = conn.execute("DELETE FROM manual_study_entries WHERE id = ?", (entry_id,))
+    if res.rowcount == 0:
+        raise ValueError("Manual study entry not found")
 
 
 def _resolve_linked_task_id(
@@ -1118,14 +1285,20 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         t_dict["dsa_details"] = q
         tasks.append(t_dict)
 
-    by_date, by_date_subj = get_study_seconds_by_date_and_subject(
+    breakdown = get_study_breakdown(
         conn, include_active_timers=True, tz_name=tz_name
     )
+    by_date = breakdown["total_by_date"]
+    by_date_subj = breakdown["total_by_date_subj"]
+    checklist_seconds = breakdown["checklist_by_date"].get(target_date, 0)
+    stopwatch_seconds = breakdown["stopwatch_by_date"].get(target_date, 0)
+    extra_seconds = breakdown["extra_by_date"].get(target_date, 0)
     studied_seconds = by_date.get(target_date, 0)
     lifetime_total_seconds = sum(
         sec for d, sec in by_date.items() if d >= start_str
     )
     subject_seconds = by_date_subj.get(target_date, {})
+    extra_entries = list_manual_study_entries(conn, target_date)
 
     daily_target_minutes = (
         int(summary["daily_target_minutes"])
@@ -1135,7 +1308,7 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     daily_target_seconds = daily_target_minutes * 60
     remaining_seconds = max(0, daily_target_seconds - studied_seconds)
     progress_pct = (
-        min(100.0, round((studied_seconds / daily_target_seconds) * 100, 1))
+        round((studied_seconds / daily_target_seconds) * 100, 1)
         if daily_target_seconds > 0
         else 0.0
     )
@@ -1182,6 +1355,8 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     ).fetchone()[0]
     start_d = date.fromisoformat(start_str)
     holiday_day_num = max(1, (date.fromisoformat(target_date) - start_d).days + 1)
+    sem_date_str = settings["semester_start_date"] or "2027-01-08"
+    sql_target_days = max(1, (date.fromisoformat(sem_date_str) - start_d).days + 1)
 
     streak = compute_study_streak(
         conn, today_str, int(settings["streak_min_minutes"]), by_date
@@ -1195,9 +1370,13 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         "revision_topic": summary["revision_topic"] if summary else None,
         "notes": summary["notes"] if summary else "",
         "daily_target_minutes": daily_target_minutes,
+        "checklist_seconds": checklist_seconds,
+        "stopwatch_seconds": stopwatch_seconds,
+        "extra_seconds": extra_seconds,
         "studied_seconds": studied_seconds,
         "remaining_seconds": remaining_seconds,
         "progress_percent": progress_pct,
+        "extra_entries": extra_entries,
         "lifetime_total_seconds": lifetime_total_seconds,
         "subject_seconds": subject_seconds,
         "completed_tasks_count": completed_count,
@@ -1213,9 +1392,10 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
         "streak_min_minutes": int(settings["streak_min_minutes"]),
         "sql_progress": {
             "completed_days": int(sql_completed_days),
-            "target_days": 10,
+            "target_days": sql_target_days,
             "holiday_day_number": holiday_day_num,
             "active_for_date": is_sql_active_for_date(settings, subjects, target_date),
+            "until_date": sem_date_str,
         },
         "motivational_message": MOTIVATIONAL_MESSAGES[msg_idx],
         "tasks": tasks,
@@ -1234,26 +1414,61 @@ def get_day_payload(conn: sqlite3.Connection, date_str: str | None = None) -> di
     }
 
 
-def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
+def get_analytics_payload(
+    conn: sqlite3.Connection,
+    range_type: str = "all",
+    custom_start: str | None = None,
+    custom_end: str | None = None,
+) -> dict[str, Any]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     today_str = ensure_day_initialized(conn)
     today_d = date.fromisoformat(today_str)
     start_str = settings["start_date"] or DEFAULT_START_DATE
 
-    by_date, by_date_subj = get_study_seconds_by_date_and_subject(
-        conn, start_date_str=start_str, include_active_timers=True, tz_name=tz_name
+    breakdown = get_study_breakdown(
+        conn, include_active_timers=True, tz_name=tz_name
     )
+    by_date = breakdown["total_by_date"]
+    by_date_subj = breakdown["total_by_date_subj"]
+    checklist_by_date = breakdown["checklist_by_date"]
+    stopwatch_by_date = breakdown["stopwatch_by_date"]
+    extra_by_date = breakdown["extra_by_date"]
 
-    lifetime_total_sec = sum(by_date.values())
+    # Determine filter window
+    if range_type == "today":
+        filter_start = today_str
+        filter_end = today_str
+    elif range_type == "7d":
+        filter_start = max(start_str, (today_d - timedelta(days=6)).isoformat())
+        filter_end = today_str
+    elif range_type == "30d":
+        filter_start = max(start_str, (today_d - timedelta(days=29)).isoformat())
+        filter_end = today_str
+    elif range_type == "custom" and custom_start and custom_end:
+        filter_start = min(custom_start, custom_end)
+        filter_end = max(custom_start, custom_end)
+    else:
+        range_type = "all"
+        filter_start = min([start_str] + list(by_date.keys())) if by_date else start_str
+        filter_end = today_str
+
+    # Lifetime totals (since start_str)
+    lifetime_total_sec = sum(sec for d, sec in by_date.items() if d >= start_str)
+    lifetime_checklist_sec = sum(sec for d, sec in checklist_by_date.items() if d >= start_str)
+    lifetime_stopwatch_sec = sum(sec for d, sec in stopwatch_by_date.items() if d >= start_str)
+    lifetime_extra_sec = sum(sec for d, sec in extra_by_date.items() if d >= start_str)
     lifetime_by_subject: dict[str, int] = {
         "dsa": 0,
         "deep_learning": 0,
         "advanced_ml": 0,
         "sql": 0,
         "english": 0,
+        "other": 0,
     }
-    for subj_map in by_date_subj.values():
+    for d, subj_map in by_date_subj.items():
+        if d < start_str:
+            continue
         for skey, sec in subj_map.items():
             lifetime_by_subject[skey] = lifetime_by_subject.get(skey, 0) + sec
 
@@ -1280,7 +1495,97 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         else 0.0
     )
 
-    # Weekly analytics (rolling 7 days ending today)
+    summaries = {
+        r["date"]: int(r["daily_target_minutes"])
+        for r in conn.execute("SELECT date, daily_target_minutes FROM daily_summaries").fetchall()
+    }
+    default_target_min = int(settings["daily_target_minutes"])
+
+    # Filtered range series (only dates that have summaries or recorded study)
+    recorded_dates = sorted(
+        d
+        for d in set(list(summaries.keys()) + list(by_date.keys()))
+        if filter_start <= d <= filter_end
+    )
+
+    daily_series: list[dict[str, Any]] = []
+    filtered_by_subject: dict[str, int] = {
+        "dsa": 0,
+        "deep_learning": 0,
+        "advanced_ml": 0,
+        "sql": 0,
+        "english": 0,
+        "other": 0,
+    }
+    filtered_total_sec = 0
+    filtered_target_sec = 0
+    filtered_checklist_sw_sec = 0
+    filtered_extra_sec = 0
+
+    for d_str in recorded_dates:
+        d_obj = date.fromisoformat(d_str)
+        tot_sec = by_date.get(d_str, 0)
+        chk_sec = checklist_by_date.get(d_str, 0)
+        sw_sec = stopwatch_by_date.get(d_str, 0)
+        ext_sec = extra_by_date.get(d_str, 0)
+        t_min = summaries.get(d_str, default_target_min if d_str >= start_str else 0)
+        t_sec = t_min * 60
+
+        filtered_total_sec += tot_sec
+        filtered_target_sec += t_sec
+        filtered_checklist_sw_sec += chk_sec + sw_sec
+        filtered_extra_sec += ext_sec
+
+        subj_map = by_date_subj.get(d_str, {})
+        for skey, ssec in subj_map.items():
+            filtered_by_subject[skey] = filtered_by_subject.get(skey, 0) + ssec
+
+        pct = round((tot_sec / t_sec) * 100, 1) if t_sec > 0 else 0.0
+        daily_series.append(
+            {
+                "date": d_str,
+                "label": d_obj.strftime("%d %b"),
+                "total_seconds": tot_sec,
+                "total_hours": round(tot_sec / 3600, 2),
+                "checklist_hours": round(chk_sec / 3600, 2),
+                "stopwatch_hours": round(sw_sec / 3600, 2),
+                "extra_hours": round(ext_sec / 3600, 2),
+                "target_hours": round(t_min / 60, 2),
+                "completion_percent": pct,
+                "subjects": {
+                    k: round(subj_map.get(k, 0) / 3600, 2)
+                    for k in ("dsa", "deep_learning", "advanced_ml", "sql", "english", "other")
+                },
+            }
+        )
+
+    subject_distribution = []
+    for skey in ("dsa", "deep_learning", "advanced_ml", "sql", "english", "other"):
+        sec = filtered_by_subject.get(skey, 0)
+        pct = round((sec / filtered_total_sec) * 100, 1) if filtered_total_sec > 0 else 0.0
+        subject_distribution.append(
+            {
+                "key": skey,
+                "name": SUBJECT_DISPLAY_NAMES.get(skey, skey),
+                "seconds": sec,
+                "hours": round(sec / 3600, 2),
+                "percentage": pct,
+            }
+        )
+
+    target_completion = {
+        "target_hours": round(filtered_target_sec / 3600, 2),
+        "checklist_stopwatch_hours": round(filtered_checklist_sw_sec / 3600, 2),
+        "extra_hours": round(filtered_extra_sec / 3600, 2),
+        "total_actual_hours": round(filtered_total_sec / 3600, 2),
+        "completion_percent": (
+            round((filtered_total_sec / filtered_target_sec) * 100, 1)
+            if filtered_target_sec > 0
+            else 0.0
+        ),
+    }
+
+    # Weekly analytics (rolling 7 days ending today, actual vs target)
     week_start_d = today_d - timedelta(days=6)
     week_days: list[dict[str, Any]] = []
     week_total_sec = 0
@@ -1290,13 +1595,17 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "advanced_ml": 0,
         "sql": 0,
         "english": 0,
+        "other": 0,
     }
     most_productive_day: dict[str, Any] | None = None
 
     for i in range(7):
         d = week_start_d + timedelta(days=i)
         d_str = d.isoformat()
+        if d_str < start_str and d_str not in by_date:
+            continue
         sec = by_date.get(d_str, 0)
+        t_min = summaries.get(d_str, default_target_min if d_str >= start_str else 0)
         subj_map = by_date_subj.get(d_str, {})
         week_total_sec += sec
         for skey, ssec in subj_map.items():
@@ -1304,9 +1613,11 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
 
         day_entry = {
             "date": d_str,
-            "label": d.strftime("%a %d"),
+            "label": d.strftime("%d %b"),
             "total_seconds": sec,
             "hours": round(sec / 3600, 2),
+            "target_hours": round(t_min / 60, 2),
+            "extra_hours": round(extra_by_date.get(d_str, 0) / 3600, 2),
             "subjects": {k: round(subj_map.get(k, 0) / 3600, 2) for k in week_by_subject},
         }
         week_days.append(day_entry)
@@ -1317,9 +1628,7 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
                 "hours": round(sec / 3600, 2),
             }
 
-    active_week_days = max(
-        1, sum(1 for i in range(7) if (week_start_d + timedelta(days=i)).isoformat() >= start_str)
-    )
+    active_week_days = max(1, len(week_days))
     week_daily_avg_sec = round(week_total_sec / active_week_days)
 
     # Monthly analytics (current calendar month in Asia/Kolkata)
@@ -1332,6 +1641,7 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "advanced_ml": 0,
         "sql": 0,
         "english": 0,
+        "other": 0,
     }
     for d_str, sec in by_date.items():
         if month_start_str <= d_str <= today_str:
@@ -1358,10 +1668,6 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "SELECT COUNT(*) FROM backlog_items WHERE status = 'pending'"
     ).fetchone()[0]
 
-    summaries = {
-        r["date"]: int(r["daily_target_minutes"])
-        for r in conn.execute("SELECT date, daily_target_minutes FROM daily_summaries").fetchall()
-    }
     task_counts = {
         r["date"]: {"completed": int(r["completed_cnt"]), "total": int(r["total_cnt"])}
         for r in conn.execute(
@@ -1380,7 +1686,7 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
     streak_min_sec = int(settings["streak_min_minutes"]) * 60
     for d_str in all_dates:
         sec = by_date.get(d_str, 0)
-        target_min = summaries.get(d_str, int(settings["daily_target_minutes"]))
+        target_min = summaries.get(d_str, default_target_min)
         tc = task_counts.get(d_str, {"completed": 0, "total": 0})
         calendar_days.append(
             {
@@ -1404,9 +1710,22 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
     )
 
     return {
+        "filter": {
+            "range_type": range_type,
+            "start_date": filter_start,
+            "end_date": filter_end,
+            "total_seconds": filtered_total_sec,
+            "has_data": filtered_total_sec > 0 or len(daily_series) > 0,
+        },
+        "daily_series": daily_series,
+        "subject_distribution": subject_distribution,
+        "target_completion": target_completion,
         "today": {
             "date": today_str,
             "studied_seconds": today_payload["studied_seconds"],
+            "checklist_seconds": today_payload["checklist_seconds"],
+            "stopwatch_seconds": today_payload["stopwatch_seconds"],
+            "extra_seconds": today_payload["extra_seconds"],
             "daily_target_minutes": today_payload["daily_target_minutes"],
             "subject_seconds": today_payload["subject_seconds"],
             "completed_tasks_count": today_payload["completed_tasks_count"],
@@ -1417,6 +1736,9 @@ def get_analytics_payload(conn: sqlite3.Connection) -> dict[str, Any]:
         "lifetime": {
             "start_date": start_str,
             "total_seconds": lifetime_total_sec,
+            "checklist_seconds": lifetime_checklist_sec,
+            "stopwatch_seconds": lifetime_stopwatch_sec,
+            "extra_seconds": lifetime_extra_sec,
             "daily_average_seconds": lifetime_daily_avg_sec,
             "by_subject_seconds": lifetime_by_subject,
             "completed_dsa_questions": int(total_dsa_completed),
@@ -1450,11 +1772,23 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     settings = get_settings_row(conn)
     tz_name = settings["timezone"] or "Asia/Kolkata"
     ensure_day_initialized(conn)
-    by_date, by_date_subj = get_study_seconds_by_date_and_subject(
+    breakdown = get_study_breakdown(
         conn, include_active_timers=True, tz_name=tz_name
     )
+    by_date = breakdown["total_by_date"]
+    by_date_subj = breakdown["total_by_date_subj"]
+    extra_by_date = breakdown["extra_by_date"]
 
-    rows = conn.execute("SELECT * FROM daily_summaries ORDER BY date DESC").fetchall()
+    summaries = {
+        r["date"]: dict(r)
+        for r in conn.execute("SELECT * FROM daily_summaries").fetchall()
+    }
+    default_target_min = int(settings["daily_target_minutes"])
+
+    all_dates = sorted(
+        set(list(summaries.keys()) + list(by_date.keys())),
+        reverse=True,
+    )
 
     task_stats = {
         r["date"]: {
@@ -1482,21 +1816,22 @@ def get_history_list(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     }
 
     history = []
-    for row in rows:
-        d = row["date"]
+    for d in all_dates:
+        row = summaries.get(d)
         stats = task_stats.get(d, {"completed": 0, "pending": 0, "dsa_completed": 0})
         history.append(
             {
                 "date": d,
                 "total_seconds": by_date.get(d, 0),
+                "extra_seconds": extra_by_date.get(d, 0),
                 "subject_seconds": by_date_subj.get(d, {}),
-                "daily_target_minutes": int(row["daily_target_minutes"]),
-                "revision_topic": row["revision_topic"],
+                "daily_target_minutes": int(row["daily_target_minutes"]) if row else default_target_min,
+                "revision_topic": row["revision_topic"] if row else None,
                 "completed_tasks": stats["completed"],
                 "pending_tasks": stats["pending"],
                 "dsa_completed": stats["dsa_completed"],
                 "backlog_created_count": backlog_counts.get(d, 0),
-                "notes": row["notes"],
+                "notes": row["notes"] if row else "",
             }
         )
     return history
@@ -1522,6 +1857,7 @@ def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str
             "SELECT * FROM dl_course_progress ORDER BY video_number ASC, id ASC"
         ).fetchall()
     ]
+    manual_entries = list_manual_study_entries(conn)
 
     if fmt == "json":
         payload = {
@@ -1529,6 +1865,7 @@ def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str
             "days": detailed_days,
             "backlog": backlog,
             "deep_learning_videos": dl_videos,
+            "manual_extra_entries": manual_entries,
         }
         return (
             json.dumps(payload, indent=2),
@@ -1542,12 +1879,16 @@ def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str
         [
             "Date",
             "Total Study Minutes",
+            "Checklist Minutes",
+            "Stopwatch Minutes",
+            "Extra Study Minutes",
             "Daily Target Minutes",
             "DSA Minutes",
             "Deep Learning Minutes",
             "Advanced ML Minutes",
             "SQL Minutes",
             "English Minutes",
+            "Other Minutes",
             "Completed Tasks",
             "Pending Tasks",
             "DSA Questions Completed",
@@ -1566,12 +1907,16 @@ def export_study_data(conn: sqlite3.Connection, fmt: str) -> tuple[str, str, str
             [
                 day["date"],
                 round(day["studied_seconds"] / 60, 1),
+                round(day["checklist_seconds"] / 60, 1),
+                round(day["stopwatch_seconds"] / 60, 1),
+                round(day["extra_seconds"] / 60, 1),
                 day["daily_target_minutes"],
                 round(subj.get("dsa", 0) / 60, 1),
                 round(subj.get("deep_learning", 0) / 60, 1),
                 round(subj.get("advanced_ml", 0) / 60, 1),
                 round(subj.get("sql", 0) / 60, 1),
                 round(subj.get("english", 0) / 60, 1),
+                round(subj.get("other", 0) / 60, 1),
                 day["completed_tasks_count"],
                 day["pending_tasks_count"],
                 dsa_done,

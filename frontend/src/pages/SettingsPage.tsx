@@ -383,7 +383,7 @@ export const SettingsPage: React.FC = () => {
             checked={sqlAutoDisable}
             onChange={(e) => setSqlAutoDisable(e.target.checked)}
           />
-          Automatically stop making SQL a compulsory daily task after the first 10 days
+          Automatically stop making SQL a compulsory daily task after Semester 4 starts (8 January 2027)
         </label>
       </section>
 

@@ -13,12 +13,16 @@ from .schemas import (
     DayNotesUpdate,
     DlCourseEntryIn,
     DsaQuestionUpdate,
+    ManualStudyEntryIn,
+    ManualStudyEntryUpdate,
     ResetDataRequest,
     SettingsUpdate,
     TaskUpdate,
     TimerActionRequest,
 )
 from .services import (
+    add_manual_study_entry,
+    delete_manual_study_entry,
     ensure_day_initialized,
     export_study_data,
     get_analytics_payload,
@@ -26,11 +30,13 @@ from .services import (
     get_history_list,
     get_settings_row,
     handle_timer_action,
+    list_manual_study_entries,
     regenerate_revision_topic,
     resolve_backlog_item_with_ledger,
     serialize_timers,
     sync_today_tasks_with_settings,
     update_daily_task_with_ledger,
+    update_manual_study_entry,
 )
 from .time_utils import local_today_str, utc_now_iso
 
@@ -82,10 +88,12 @@ def ensure_day():
 def get_specific_day(date_str: str):
     with db_session() as conn:
         ensure_day_initialized(conn)
-        summary = conn.execute(
-            "SELECT date FROM daily_summaries WHERE date = ?", (date_str,)
-        ).fetchone()
-        if not summary:
+        has_record = (
+            conn.execute("SELECT 1 FROM daily_summaries WHERE date = ?", (date_str,)).fetchone()
+            or conn.execute("SELECT 1 FROM manual_study_entries WHERE study_date = ?", (date_str,)).fetchone()
+            or conn.execute("SELECT 1 FROM study_sessions WHERE study_date = ?", (date_str,)).fetchone()
+        )
+        if not has_record:
             raise HTTPException(status_code=404, detail="No study record for this date")
         return get_day_payload(conn, date_str)
 
@@ -276,10 +284,61 @@ def delete_dl_video_entry(entry_id: int):
         return {"deleted": True}
 
 
-@app.get("/api/analytics")
-def get_analytics():
+@app.get("/api/extra-study")
+def get_extra_study(date: Optional[str] = Query(default=None)):
     with db_session() as conn:
-        return get_analytics_payload(conn)
+        ensure_day_initialized(conn)
+        return {"entries": list_manual_study_entries(conn, date)}
+
+
+@app.post("/api/extra-study")
+def create_extra_study(payload: ManualStudyEntryIn):
+    with db_session() as conn:
+        ensure_day_initialized(conn)
+        return add_manual_study_entry(
+            conn,
+            subject_key=payload.subject_key,
+            duration_minutes=payload.duration_minutes,
+            study_date=payload.study_date,
+            description=payload.description,
+            notes=payload.notes,
+        )
+
+
+@app.put("/api/extra-study/{entry_id}")
+def edit_extra_study(entry_id: int, payload: ManualStudyEntryUpdate):
+    with db_session() as conn:
+        try:
+            return update_manual_study_entry(
+                conn, entry_id, payload.model_dump(exclude_unset=True)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/extra-study/{entry_id}")
+def remove_extra_study(entry_id: int):
+    with db_session() as conn:
+        try:
+            delete_manual_study_entry(conn, entry_id)
+            return {"deleted": True}
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/analytics")
+def get_analytics(
+    range_type: Literal["today", "7d", "30d", "all", "custom"] = Query(default="all"),
+    start_date: Optional[str] = Query(default=None),
+    end_date: Optional[str] = Query(default=None),
+):
+    with db_session() as conn:
+        return get_analytics_payload(
+            conn,
+            range_type=range_type,
+            custom_start=start_date,
+            custom_end=end_date,
+        )
 
 
 @app.get("/api/history")
@@ -421,6 +480,7 @@ def reset_all_data(payload: ResetDataRequest):
     with db_session() as conn:
         conn.executescript(
             """
+            DELETE FROM manual_study_entries;
             DELETE FROM study_sessions;
             DELETE FROM dsa_questions;
             DELETE FROM backlog_items;

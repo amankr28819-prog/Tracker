@@ -1,17 +1,28 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { api } from "../api";
-import type { AnalyticsPayload, DayPayload } from "../types";
+import type { AnalyticsPayload, AnalyticsRangeType, DayPayload } from "../types";
 import { formatDisplayDate, formatDurationShort } from "../utils/time";
+
+const SUBJECT_COLORS: Record<string, string> = {
+  dsa: "#6366f1",
+  deep_learning: "#10b981",
+  advanced_ml: "#f59e0b",
+  sql: "#0ea5e9",
+  english: "#ec4899",
+  other: "#8b5cf6",
+};
 
 const SUBJECT_LABELS: Record<string, string> = {
   dsa: "DSA",
@@ -19,13 +30,25 @@ const SUBJECT_LABELS: Record<string, string> = {
   advanced_ml: "Advanced ML",
   sql: "SQL",
   english: "English",
+  other: "Other",
 };
 
+const FILTER_OPTIONS: Array<{ value: AnalyticsRangeType; label: string }> = [
+  { value: "today", label: "Today" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "all", label: "All time" },
+  { value: "custom", label: "Custom range" },
+];
+
 function secToHours(sec: number): string {
-  return `${(sec / 3600).toFixed(1)}h`;
+  return `${(sec / 3600).toFixed(1)} hrs`;
 }
 
 export const AnalyticsPage: React.FC = () => {
+  const [rangeType, setRangeType] = useState<AnalyticsRangeType>("all");
+  const [customStart, setCustomStart] = useState("2026-12-03");
+  const [customEnd, setCustomEnd] = useState("2026-12-03");
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<DayPayload | null>(null);
@@ -36,17 +59,25 @@ export const AnalyticsPage: React.FC = () => {
 
   useEffect(() => {
     const load = async () => {
+      setLoading(true);
       try {
-        const res = await api.getAnalytics();
+        const res = await api.getAnalytics({
+          rangeType,
+          startDate: rangeType === "custom" ? customStart : undefined,
+          endDate: rangeType === "custom" ? customEnd : undefined,
+        });
         setData(res);
         const [y, m] = res.today.date.split("-").map(Number);
         setMonthCursor({ year: y, month: m - 1 });
+        if (rangeType !== "custom") {
+          setCustomEnd(res.today.date);
+        }
       } finally {
         setLoading(false);
       }
     };
     load();
-  }, []);
+  }, [rangeType, customStart, customEnd]);
 
   const calendarMap = useMemo(() => {
     const map: Record<string, AnalyticsPayload["calendar"][number]> = {};
@@ -68,7 +99,7 @@ export const AnalyticsPage: React.FC = () => {
     }
   };
 
-  if (loading || !data) {
+  if (loading && !data) {
     return (
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center text-xs text-[var(--text-muted)]">
         Loading analytics...
@@ -76,12 +107,33 @@ export const AnalyticsPage: React.FC = () => {
     );
   }
 
-  const subjectChartData = Object.entries(data.weekly.by_subject_seconds).map(
-    ([key, sec]) => ({
-      name: SUBJECT_LABELS[key] || key,
-      hours: Number((sec / 3600).toFixed(2)),
-    })
-  );
+  if (!data) return null;
+
+  const hasRangeStudyData = data.filter.total_seconds > 0;
+  const hasWeeklyStudyData = data.weekly.total_seconds > 0;
+
+  const targetChartData = [
+    {
+      name: "Planned Target",
+      hours: data.target_completion.target_hours,
+      fill: "#94a3b8",
+    },
+    {
+      name: "Checklist + Stopwatch",
+      hours: data.target_completion.checklist_stopwatch_hours,
+      fill: "#6366f1",
+    },
+    {
+      name: "Extra Study",
+      hours: data.target_completion.extra_hours,
+      fill: "#10b981",
+    },
+    {
+      name: "Total Actual",
+      hours: data.target_completion.total_actual_hours,
+      fill: "#4f46e5",
+    },
+  ];
 
   const firstDayOfMonth = new Date(Date.UTC(monthCursor.year, monthCursor.month, 1));
   const startWeekday = firstDayOfMonth.getUTCDay();
@@ -102,69 +154,97 @@ export const AnalyticsPage: React.FC = () => {
     cells.push({ day: d, dateStr: `${monthCursor.year}-${mStr}-${dStr}` });
   }
 
+  const tooltipStyle = {
+    backgroundColor: "var(--bg-surface)",
+    borderColor: "var(--border-subtle)",
+    borderRadius: "8px",
+    fontSize: "12px",
+    color: "var(--text-primary)",
+  };
+
   return (
     <div className="space-y-6">
-      <div className="border-b border-[var(--border-subtle)] pb-4">
-        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-          Analytics &amp; Calendar
-        </h1>
-        <p className="mt-1 text-xs text-[var(--text-secondary)]">
-          Daily, weekly, monthly, and lifetime study totals since {formatDisplayDate(data.lifetime.start_date)}.
-        </p>
+      {/* Header & Date Range Filter */}
+      <div className="flex flex-col gap-4 border-b border-[var(--border-subtle)] pb-4 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+            Analytics &amp; Calendar
+          </h1>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Clear breakdown of your daily, weekly, subject, and lifetime study progress.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+            {FILTER_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setRangeType(opt.value)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  rangeType === opt.value
+                    ? "bg-indigo-600 text-white"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {rangeType === "custom" && (
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+              />
+              <span className="text-xs text-[var(--text-muted)]">to</span>
+              <input
+                type="date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+              />
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Overview Metrics */}
-      <section className="space-y-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Lifetime &amp; Period Totals
-        </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">Lifetime Hours</div>
-            <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
+      {/* E. Total Study Time Since 3 December */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              My Total Study Time Since 3 December
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Combined hours from completed checklist tasks, stopwatches, and manual extra study entries.
+            </p>
+          </div>
+          <div className="text-right">
+            <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+              Lifetime Total
+            </span>
+            <div className="font-mono-tabular text-xl font-semibold text-indigo-500">
               {secToHours(data.lifetime.total_seconds)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">Today</div>
-            <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {secToHours(data.today.studied_seconds)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">This Week</div>
-            <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {secToHours(data.weekly.total_seconds)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">{data.monthly.month_label}</div>
-            <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {secToHours(data.monthly.total_seconds)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">Daily Average</div>
-            <div className="mt-1 font-mono-tabular text-xl font-semibold text-[var(--text-primary)]">
-              {secToHours(data.lifetime.daily_average_seconds)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div className="text-[11px] text-[var(--text-muted)]">Task Completion</div>
-            <div className="mt-1 font-mono-tabular text-xl font-semibold text-emerald-500">
-              {data.lifetime.task_completion_percent}%
             </div>
           </div>
         </div>
 
-        {/* Subject Totals + DSA Counts */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {(["dsa", "deep_learning", "advanced_ml", "sql", "english"] as const).map((key) => (
             <div
               key={key}
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3"
             >
-              <div className="text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: SUBJECT_COLORS[key] }}
+                />
                 {SUBJECT_LABELS[key]}
               </div>
               <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
@@ -172,147 +252,411 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             </div>
           ))}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-            <div className="text-[11px] text-[var(--text-muted)]">DSA Qs Done</div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3">
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: SUBJECT_COLORS.other }}
+              />
+              Additional / Extra
+            </div>
             <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
-              {data.lifetime.completed_dsa_questions}
+              {secToHours(data.lifetime.extra_seconds)}
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-            <div className="text-[11px] text-[var(--text-muted)]">Revision Qs</div>
-            <div className="mt-1 font-mono-tabular text-base font-semibold text-[var(--text-primary)]">
-              {data.lifetime.completed_revision_questions}
-            </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-5 text-xs">
+          <div>
+            <span className="text-[var(--text-muted)]">Today:</span>{" "}
+            <strong className="font-mono-tabular text-[var(--text-primary)]">
+              {secToHours(data.today.studied_seconds)}
+            </strong>
+          </div>
+          <div>
+            <span className="text-[var(--text-muted)]">{data.monthly.month_label}:</span>{" "}
+            <strong className="font-mono-tabular text-[var(--text-primary)]">
+              {secToHours(data.monthly.total_seconds)}
+            </strong>
+          </div>
+          <div>
+            <span className="text-[var(--text-muted)]">DSA Questions:</span>{" "}
+            <strong className="font-mono-tabular text-[var(--text-primary)]">
+              {data.lifetime.completed_dsa_questions} ({data.lifetime.completed_revision_questions} rev)
+            </strong>
+          </div>
+          <div>
+            <span className="text-[var(--text-muted)]">Task Completion:</span>{" "}
+            <strong className="font-mono-tabular text-emerald-500">
+              {data.lifetime.task_completion_percent}%
+            </strong>
+          </div>
+          <div>
+            <span className="text-[var(--text-muted)]">Study Streak:</span>{" "}
+            <strong className="font-mono-tabular text-[var(--text-primary)]">
+              {data.lifetime.streak_days} days
+            </strong>
           </div>
         </div>
       </section>
 
-      {/* Weekly Report + Charts */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+      {/* Chart A & Chart B */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* A. Daily Study Time */}
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
           <div>
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Weekly Report
+              How Much Did I Study Each Day?
             </h2>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              {formatDisplayDate(data.weekly.start_date)} –{" "}
-              {formatDisplayDate(data.weekly.end_date)}
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Daily total study duration in hours for {formatDisplayDate(data.filter.start_date)} –{" "}
+              {formatDisplayDate(data.filter.end_date)}.
             </p>
           </div>
 
-          <div className="space-y-2.5 text-xs">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-              <span className="text-[var(--text-secondary)]">Total Study Hours</span>
-              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+          {!hasRangeStudyData ? (
+            <div className="flex h-60 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] text-center p-4">
+              <BarChart3 className="h-6 w-6 text-[var(--text-muted)]" />
+              <div className="mt-2 text-xs font-medium text-[var(--text-primary)]">
+                No study time recorded in this period
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Complete a task, run a stopwatch, or add extra study time to see daily bars here.
+              </p>
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.daily_series} margin={{ top: 10, right: 12, left: 4, bottom: 18 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    label={{
+                      value: "Date",
+                      position: "insideBottom",
+                      offset: -10,
+                      fill: "var(--text-muted)",
+                      fontSize: 11,
+                    }}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={42}
+                    label={{
+                      value: "Hours",
+                      angle: -90,
+                      position: "insideLeft",
+                      fill: "var(--text-muted)",
+                      fontSize: 11,
+                    }}
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(value: number, name: string) => [`${value} hrs`, name]}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "8px" }} />
+                  <Bar
+                    dataKey="total_hours"
+                    name="Total Study (hrs)"
+                    fill="#6366f1"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+
+        {/* B. Subject-wise Study Distribution */}
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Where Did My Study Time Go?
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Hours and percentage share across DSA, Deep Learning, Advanced ML, SQL, English, and Other.
+            </p>
+          </div>
+
+          {!hasRangeStudyData ? (
+            <div className="flex h-60 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] text-center p-4">
+              <BarChart3 className="h-6 w-6 text-[var(--text-muted)]" />
+              <div className="mt-2 text-xs font-medium text-[var(--text-primary)]">
+                No subject breakdown available yet
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Log study time in any subject to compare how your hours are distributed.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={data.subject_distribution}
+                    layout="vertical"
+                    margin={{ top: 5, right: 20, left: 10, bottom: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" horizontal={false} />
+                    <XAxis
+                      type="number"
+                      tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                      label={{
+                        value: "Study Hours (hrs)",
+                        position: "insideBottom",
+                        offset: -10,
+                        fill: "var(--text-muted)",
+                        fontSize: 11,
+                      }}
+                    />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      tick={{ fill: "var(--text-secondary)", fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={96}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      formatter={(value: number, _name: string, item: { payload?: { percentage?: number } }) => [
+                        `${value} hrs (${item.payload?.percentage ?? 0}%)`,
+                        "Study Time",
+                      ]}
+                    />
+                    <Bar dataKey="hours" name="Study Hours" radius={[0, 4, 4, 0]}>
+                      {data.subject_distribution.map((entry) => (
+                        <Cell
+                          key={entry.key}
+                          fill={SUBJECT_COLORS[entry.key] || "#6366f1"}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-[11px]">
+                {data.subject_distribution.map((s) => (
+                  <div
+                    key={s.key}
+                    className="flex items-center justify-between rounded-md bg-[var(--bg-subtle)] px-2.5 py-1.5"
+                  >
+                    <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: SUBJECT_COLORS[s.key] || "#6366f1" }}
+                      />
+                      {s.name}
+                    </span>
+                    <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                      {s.hours}h ({s.percentage}%)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Chart C & Chart D */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* C. Weekly Study Progress (Actual vs Target) */}
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                My Weekly Study Progress
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                Compares actual hours studied against your daily target over the last 7 days.
+              </p>
+            </div>
+            <div className="text-right text-xs">
+              <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
                 {secToHours(data.weekly.total_seconds)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-              <span className="text-[var(--text-secondary)]">Daily Average</span>
-              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                {formatDurationShort(data.weekly.daily_average_seconds)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-              <span className="text-[var(--text-secondary)]">Most Productive Day</span>
-              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                {data.weekly.most_productive_day &&
-                data.weekly.most_productive_day.total_seconds > 0
-                  ? `${formatDisplayDate(data.weekly.most_productive_day.date)} (${data.weekly.most_productive_day.hours}h)`
-                  : "—"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-              <span className="text-[var(--text-secondary)]">DSA Questions Solved</span>
-              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                {data.weekly.completed_dsa_questions}
-              </span>
-            </div>
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-              <span className="text-[var(--text-secondary)]">Study Streak</span>
-              <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                {data.lifetime.streak_days} days
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-secondary)]">Backlog Remaining</span>
-              <span className="font-mono-tabular font-semibold text-amber-500">
-                {data.weekly.backlog_remaining}
-              </span>
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Avg {formatDurationShort(data.weekly.daily_average_seconds)}/day
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <h2 className="mb-3 text-sm font-semibold text-[var(--text-primary)]">
-            Last 7 Days (Hours)
-          </h2>
-          <div className="h-52 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.weekly.days}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={30}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Bar dataKey="hours" name="Hours" fill="#6366f1" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+          {!hasWeeklyStudyData ? (
+            <div className="flex h-60 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] text-center p-4">
+              <BarChart3 className="h-6 w-6 text-[var(--text-muted)]" />
+              <div className="mt-2 text-xs font-medium text-[var(--text-primary)]">
+                No weekly study data yet
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Your actual vs. planned daily comparison will appear once you log study time.
+              </p>
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.weekly.days} margin={{ top: 10, right: 12, left: 4, bottom: 18 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    label={{
+                      value: "Date",
+                      position: "insideBottom",
+                      offset: -10,
+                      fill: "var(--text-muted)",
+                      fontSize: 11,
+                    }}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={42}
+                    label={{
+                      value: "Hours",
+                      angle: -90,
+                      position: "insideLeft",
+                      fill: "var(--text-muted)",
+                      fontSize: 11,
+                    }}
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(value: number, name: string) => [`${value} hrs`, name]}
+                  />
+                  <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "8px" }} />
+                  <Bar
+                    dataKey="hours"
+                    name="Actual Study (hrs)"
+                    fill="#6366f1"
+                    radius={[4, 4, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="target_hours"
+                    name="Planned Target (hrs)"
+                    fill="#94a3b8"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
 
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <h2 className="mb-3 text-sm font-semibold text-[var(--text-primary)]">
-            Subject Distribution (This Week)
-          </h2>
-          <div className="h-52 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={subjectChartData} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" horizontal={false} />
-                <XAxis
-                  type="number"
-                  tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="name"
-                  tick={{ fill: "var(--text-secondary)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={90}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Bar dataKey="hours" name="Hours" fill="#10b981" radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+        {/* D. Study Target Completion */}
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                How Much of My Daily Target Did I Complete?
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                Planned target vs. checklist/stopwatch and extra study hours (exceeding 100% is supported).
+              </p>
+            </div>
+            <div className="text-right">
+              <div
+                className={`font-mono-tabular text-lg font-semibold ${
+                  data.target_completion.completion_percent >= 100
+                    ? "text-emerald-500"
+                    : "text-indigo-500"
+                }`}
+              >
+                {data.target_completion.completion_percent}%
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">Target Completion</div>
+            </div>
           </div>
-        </div>
-      </section>
+
+          {!hasRangeStudyData ? (
+            <div className="flex h-60 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-subtle)] text-center p-4">
+              <BarChart3 className="h-6 w-6 text-[var(--text-muted)]" />
+              <div className="mt-2 text-xs font-medium text-[var(--text-primary)]">
+                No target completion data in this period
+              </div>
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                Log checklist tasks, stopwatch sessions, or extra hours to compare against your target.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={targetChartData} margin={{ top: 10, right: 12, left: 4, bottom: 16 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
+                    <XAxis
+                      dataKey="name"
+                      tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={42}
+                      label={{
+                        value: "Hours",
+                        angle: -90,
+                        position: "insideLeft",
+                        fill: "var(--text-muted)",
+                        fontSize: 11,
+                      }}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      formatter={(value: number) => [`${value} hrs`, "Duration"]}
+                    />
+                    <Bar dataKey="hours" name="Hours" radius={[4, 4, 0, 0]}>
+                      {targetChartData.map((item) => (
+                        <Cell key={item.name} fill={item.fill} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-[11px]">
+                <div className="rounded-md bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[var(--text-muted)]">Target</div>
+                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                    {data.target_completion.target_hours} hrs
+                  </div>
+                </div>
+                <div className="rounded-md bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[var(--text-muted)]">Checklist + SW</div>
+                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                    {data.target_completion.checklist_stopwatch_hours} hrs
+                  </div>
+                </div>
+                <div className="rounded-md bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[var(--text-muted)]">Extra Hours</div>
+                  <div className="font-mono-tabular font-semibold text-emerald-500">
+                    {data.target_completion.extra_hours} hrs
+                  </div>
+                </div>
+                <div className="rounded-md bg-[var(--bg-subtle)] p-2">
+                  <div className="text-[var(--text-muted)]">Total Actual</div>
+                  <div className="font-mono-tabular font-semibold text-indigo-500">
+                    {data.target_completion.total_actual_hours} hrs
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
 
       {/* Study Calendar */}
       <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
@@ -322,7 +666,7 @@ export const AnalyticsPage: React.FC = () => {
               Study Calendar
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Click any recorded day to view its tasks, subject breakdown, DSA questions, and notes.
+              Click any recorded day to view its tasks, subject breakdown, DSA questions, extra study, and notes.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -422,7 +766,10 @@ export const AnalyticsPage: React.FC = () => {
                   {formatDisplayDate(selectedDay.date)}
                 </div>
                 <div className="text-xs text-[var(--text-muted)]">
-                  Studied {formatDurationShort(selectedDay.studied_seconds)} · Revision Topic:{" "}
+                  Total {formatDurationShort(selectedDay.studied_seconds)} (Checklist:{" "}
+                  {formatDurationShort(selectedDay.checklist_seconds)} · Stopwatch:{" "}
+                  {formatDurationShort(selectedDay.stopwatch_seconds)} · Extra:{" "}
+                  {formatDurationShort(selectedDay.extra_seconds)}) · Revision:{" "}
                   {selectedDay.revision_topic || "—"}
                 </div>
               </div>
@@ -431,48 +778,52 @@ export const AnalyticsPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-              {(["dsa", "deep_learning", "advanced_ml", "sql", "english"] as const).map((k) => (
-                <div
-                  key={k}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px]"
-                >
-                  <div className="text-[var(--text-muted)]">{SUBJECT_LABELS[k]}</div>
-                  <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                    {formatDurationShort(selectedDay.subject_seconds[k] || 0)}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
+              {(["dsa", "deep_learning", "advanced_ml", "sql", "english", "other"] as const).map(
+                (k) => (
+                  <div
+                    key={k}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="text-[var(--text-muted)]">{SUBJECT_LABELS[k]}</div>
+                    <div className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+                      {formatDurationShort(selectedDay.subject_seconds[k] || 0)}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              )}
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {selectedDay.tasks.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
-                >
-                  <span
-                    className={
-                      t.status === "completed"
-                        ? "text-[var(--text-primary)]"
-                        : "text-[var(--text-muted)]"
-                    }
+            {selectedDay.tasks.length > 0 && (
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {selectedDay.tasks.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
                   >
-                    {t.title}
-                    {t.dsa_details?.question_name ? ` — ${t.dsa_details.question_name}` : ""}
-                  </span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize ${
-                      t.status === "completed"
-                        ? "bg-emerald-500/10 text-emerald-500"
-                        : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {t.status}
-                  </span>
-                </div>
-              ))}
-            </div>
+                    <span
+                      className={
+                        t.status === "completed"
+                          ? "text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)]"
+                      }
+                    >
+                      {t.title}
+                      {t.dsa_details?.question_name ? ` — ${t.dsa_details.question_name}` : ""}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium capitalize ${
+                        t.status === "completed"
+                          ? "bg-emerald-500/10 text-emerald-500"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {t.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {selectedDay.notes && (
               <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs text-[var(--text-secondary)]">

@@ -1,12 +1,15 @@
 import type {
   AnalyticsPayload,
+  AnalyticsRangeType,
   BacklogItem,
   DailyTask,
   DayPayload,
   DlCourseEntry,
   DlCourseResponse,
   DsaDetails,
+  ExtraStudySubject,
   HistoryDaySummary,
+  ManualStudyEntry,
   SettingsPayload,
   TimerConflictResponse,
   TimerSuccessResponse,
@@ -98,6 +101,43 @@ export const api = {
       body: JSON.stringify(notes !== undefined ? { notes } : {}),
     }),
 
+  getExtraStudy: (date?: string) =>
+    request<{ entries: ManualStudyEntry[] }>(
+      date ? `/extra-study?date=${encodeURIComponent(date)}` : "/extra-study"
+    ),
+
+  addExtraStudy: (payload: {
+    subject_key: ExtraStudySubject;
+    duration_minutes: number;
+    study_date?: string;
+    description?: string;
+    notes?: string;
+  }) =>
+    request<ManualStudyEntry>("/extra-study", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateExtraStudy: (
+    entryId: number,
+    payload: Partial<{
+      subject_key: ExtraStudySubject;
+      duration_minutes: number;
+      study_date: string;
+      description: string;
+      notes: string;
+    }>
+  ) =>
+    request<ManualStudyEntry>(`/extra-study/${entryId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteExtraStudy: (entryId: number) =>
+    request<{ deleted: boolean }>(`/extra-study/${entryId}`, {
+      method: "DELETE",
+    }),
+
   getDlVideos: () => request<DlCourseResponse>("/deep-learning/videos"),
   addDlVideo: (payload: {
     video_number: number;
@@ -114,7 +154,19 @@ export const api = {
       method: "DELETE",
     }),
 
-  getAnalytics: () => request<AnalyticsPayload>("/analytics"),
+  getAnalytics: (params?: {
+    rangeType?: AnalyticsRangeType;
+    startDate?: string;
+    endDate?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.rangeType) qs.set("range_type", params.rangeType);
+    if (params?.startDate) qs.set("start_date", params.startDate);
+    if (params?.endDate) qs.set("end_date", params.endDate);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<AnalyticsPayload>(`/analytics${suffix}`);
+  },
+
   getHistory: () => request<{ days: HistoryDaySummary[] }>("/history"),
 
   getSettings: () => request<SettingsPayload>("/settings"),
